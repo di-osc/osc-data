@@ -723,7 +723,7 @@ def test_database_query_validates_datetime_filters(tmp_path):
         db.query(updated_from=now, updated_until=now - timedelta(seconds=1))
 
 def test_audio_and_audio_stream_convenience_factories(tmp_path):
-    wav_path = tmp_path / "audio.wav"
+    wav_path = tmp_path / "audio (1).wav"
     with wave.open(str(wav_path), "wb") as writer:
         writer.setnchannels(1)
         writer.setsampwidth(2)

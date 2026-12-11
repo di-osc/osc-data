@@ -52,43 +52,13 @@ pub(crate) fn transform_loaded_audio(
 
 /// 把 `file://` URL 或普通本地路径转成 [`PathBuf`]；HTTP(S) 返回 `None`。
 fn local_path_from_urlish(value: &str) -> Option<PathBuf> {
-    if let Some(rest) = value.strip_prefix("file://") {
-        return Some(PathBuf::from(percent_decode_path(rest)));
+    if value.starts_with("file://") {
+        return reqwest::Url::parse(value).ok()?.to_file_path().ok();
     }
     if value.starts_with("http://") || value.starts_with("https://") {
         return None;
     }
     Some(Path::new(value).to_path_buf())
-}
-
-/// 解码路径中的 `%HH` 转义，非法序列原样保留。
-fn percent_decode_path(value: &str) -> String {
-    let bytes = value.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%'
-            && i + 2 < bytes.len()
-            && let (Some(hi), Some(lo)) = (hex_value(bytes[i + 1]), hex_value(bytes[i + 2]))
-        {
-            out.push((hi << 4) | lo);
-            i += 3;
-            continue;
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-/// 解析一位十六进制字符；非法字符返回 `None`。
-fn hex_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
 }
 
 #[cfg(test)]
@@ -98,17 +68,17 @@ mod tests {
 
     #[test]
     fn urlish_local_path_detection_supports_file_urls_and_plain_paths() {
+        #[cfg(windows)]
+        let (uri, path) = ("file:///C:/tmp/audio%20(1).wav", r"C:\tmp\audio (1).wav");
+        #[cfg(not(windows))]
+        let (uri, path) = ("file:///tmp/audio%20(1).wav", "/tmp/audio (1).wav");
         assert_eq!(
-            local_path_from_urlish("file:///tmp/audio.wav").as_deref(),
-            Some(Path::new("/tmp/audio.wav"))
+            local_path_from_urlish(uri).as_deref(),
+            Some(Path::new(path))
         );
         assert_eq!(
-            local_path_from_urlish("file:///tmp/audio%20%281%29.wav").as_deref(),
-            Some(Path::new("/tmp/audio (1).wav"))
-        );
-        assert_eq!(
-            local_path_from_urlish("/tmp/audio.wav").as_deref(),
-            Some(Path::new("/tmp/audio.wav"))
+            local_path_from_urlish(path).as_deref(),
+            Some(Path::new(path))
         );
         assert!(local_path_from_urlish("https://example.com/audio.wav").is_none());
     }
