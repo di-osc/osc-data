@@ -319,6 +319,26 @@ class TestVideoAudioDuration:
                 audio_streams = [s for s in container.streams if s.type == "audio"]
                 assert len(audio_streams) >= 1
 
+    @pytest.mark.parametrize("use_merge", [False, True])
+    def test_stereo_mux_and_extract_preserve_channel_order(self, tmp_path, use_merge):
+        video = Video(uri=str(ASSETS_DIR / "example.mp4")).load()
+        sample_rate = 24000
+        times = np.arange(sample_rate // 4, dtype=np.float32) / sample_rate
+        left = 0.2 * np.sin(2 * np.pi * 440 * times)
+        audio = Audio(data=np.stack([left, np.zeros_like(left)]), sample_rate=sample_rate)
+        path = str(tmp_path / "stereo.mp4")
+        if use_merge:
+            output = video.merge_audio(audio, path)
+        else:
+            output = Video.combine_video_audio(video, audio, path)
+
+        restored = output.extract_audio()
+        assert type(restored) is Audio
+        assert restored.sample_rate == sample_rate
+        assert restored.data.shape[0] == 2
+        assert np.max(np.abs(restored.data[0])) > 0.1
+        assert np.max(np.abs(restored.data[1])) < 0.01
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
