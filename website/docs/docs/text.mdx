@@ -1,0 +1,39 @@
+---
+title: 文本处理
+teaser: 规范化中文文本、清洗字符与流式分句。
+menu:
+  - ['清洗与正则化', 'cleaning']
+  - ['流式分句', 'sentences']
+---
+
+## 清洗与正则化 {id="cleaning"}
+
+`TextCleaner` 只做轻量字符清洗；`TextNormalizer` 还会把数字、金额、日期等写法转为更适合朗读的文本。两者都可设置 `remove_emoji` 和 `to_half_width`。
+
+```python
+from osc_data.text import TextCleaner, TextNormalizer
+
+cleaner = TextCleaner(remove_emoji=True, to_half_width=True)
+print(cleaner.clean("Ｈｅｌｌｏ！😀你好"))  # Hello!你好
+
+normalizer = TextNormalizer()
+print(normalizer.normalize("我有100元"))
+```
+
+为 ASR 评测清洗参考和预测转写时，使用 [ASR 的转写归一化](/asr/api#normalize-zh)。
+
+## 流式分句 {id="sentences"}
+
+`TextStreamSentencizer.push(text)` 接收字符或文本片段，返回本次形成的完整句子。
+输入结束后调用 `flush()` 取出剩余内容；开始新的输入可调用 `reset()`。
+
+```python
+from osc_data.text_stream import TextStreamSentencizer
+
+sentencizer = TextStreamSentencizer()
+sentences = []
+for fragment in ["你好！", "这是第一句话。", "这是第二句话"]:
+    sentences.extend(sentencizer.push(fragment))
+sentences.extend(sentencizer.flush())
+print(sentences)
+```

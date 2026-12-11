@@ -1,0 +1,1661 @@
+---
+title: Python API
+section: asr
+menu:
+  - ['AudioSource', 'audio-source']
+  - ['AudioInfo', 'audio-info']
+  - ['Audio', 'audio']
+  - ['AudioStream', 'audio-stream']
+  - ['Waveform', 'waveform']
+  - ['AudioChunk', 'audio-chunk']
+  - ['Timeline', 'timeline']
+  - ['Timeline.reference', 'timeline-reference']
+  - ['Timeline.prediction', 'timeline-prediction']
+  - ['Timeline.annotate', 'timeline-annotate']
+  - ['TimelineEvaluation', 'timeline-evaluation']
+  - ['TranscriptionEvaluation', 'transcription-evaluation']
+  - ['ActivityEvaluation', 'activity-evaluation']
+  - ['ActivityEventEvaluation', 'activity-event-evaluation']
+  - ['evaluate_dataset', 'evaluate-dataset']
+  - ['DatasetEvaluation', 'dataset-evaluation']
+  - ['DatasetSpeakerEvaluation', 'dataset-speaker-evaluation']
+  - ['AudioEvent', 'audio-event']
+  - ['Speech', 'speech']
+  - ['Token', 'token']
+  - ['Transcription', 'transcription']
+  - ['Sentence', 'sentence']
+  - ['Speaker', 'speaker']
+  - ['Transcript', 'transcript']
+  - ['AudioDataset', 'audio-dataset']
+  - ['AudioDB', 'audio-db']
+  - ['AsrDataError', 'osc-data-error']
+  - ['normalize_zh', 'normalize-zh']
+---
+
+Python 公共入口按职责划分：`osc_data.audio` 提供音频类型，`osc_data.annotation`
+提供事件与时间轴，`osc_data.audio_db` 提供 SQLite 存储，`osc_data.speech_metrics`
+提供转写归一化与数据集评测。
+
+## AudioSource {id="audio-source",tag="class"}
+
+描述尚未解码的音频来源。来源可以是文件路径、URL、ModelScope 数据集文件、编码字节、
+base64 字符串或 PCM S16LE 字节。`load()` 解码为完整 [`Audio`](#audio)，`stream()`
+创建逐块解码的 [`AudioStream`](#audio-stream)。
+
+## AudioSource.from\_\* {id="audio-source-from",tag="class methods"}
+
+从路径、URL、ModelScope 文件、编码字节、base64 或 PCM 创建尚未解码的音频来源。构造时
+通常不会读取文件、发起网络请求或解码样本；真正的 I/O 发生在 `probe()`、`load()` 或
+`stream()` 时。`from_modelscope()` 只保存仓库 ID、文件路径和 revision。探测或加载时
+由 modelhub 只下载这一个 ModelScope 数据集文件；缓存里已有该文件时不再访问网络。
+`from_pcm()` 没有文件头，因此必须显式提供 `sample_rate`
+和 `channels`。
+
+> #### Example
+>
+> ```python
+> import base64
+> from pathlib import Path
+> from tempfile import TemporaryDirectory
+> from urllib.request import urlopen, urlretrieve
+>
+> import numpy as np
+>
+> from osc_data.audio import AudioSource, Waveform
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+>
+> with TemporaryDirectory() as directory:
+>     path = Path(directory) / "example.wav"
+>     urlretrieve(URL, path)
+>     from_path = AudioSource.from_path(str(path))
+>
+> from_url = AudioSource.from_url(URL)
+> with urlopen(URL) as response:
+>     audio_bytes = response.read()
+> from_bytes = AudioSource.from_bytes(audio_bytes)
+> from_base64 = AudioSource.from_base64(base64.b64encode(audio_bytes).decode("ascii"))
+>
+> waveform = Waveform.from_url(URL).to_mono().resample(16_000)
+> pcm_bytes = (np.clip(waveform.samples, -1.0, 1.0) * 32_767).astype("<i2").tobytes()
+> from_pcm = AudioSource.from_pcm(pcm_bytes, sample_rate=16_000, channels=1)
+>
+> for source in (from_path, from_url, from_bytes, from_base64, from_pcm):
+>     audio = source.load()
+>     print(source.kind, audio.info.sample_rate, audio.info.channels)
+> ```
+
+| Method | Input |
+| --- | --- |
+| `from_path(path)` | 本地音频文件路径。~~str~~ |
+| `from_url(url)` | HTTP 或 HTTPS 音频地址。~~str~~ |
+| `from_modelscope(repo_id, file_path, *, revision=None)` | ModelScope 数据集中的单个音频文件。~~str, str, Optional[str]~~ |
+| `from_bytes(data)` | WAV、MP3 等编码音频字节。~~bytes~~ |
+| `from_base64(data)` | base64 编码的音频内容。~~str~~ |
+| `from_pcm(data, sample_rate, channels=1)` | PCM S16LE 字节。~~bytes, int, int~~ |
+
+所有方法均返回新的 [`AudioSource`](#audio-source)。
+
+## AudioSource.load {id="audio-source-load",tag="method"}
+
+完整读取并解码来源，创建带波形、音频信息和各声道时间轴的 [`Audio`](#audio)。
+接受可选的关键字参数 `id`。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import AudioSource
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> source = AudioSource.from_url(URL)
+> audio = source.load(id="example-001")
+> print(audio.id, audio.info.duration_ms)
+> waveform = audio.as_waveform().to_mono().resample(16_000)
+> print(waveform.sample_rate, waveform.channels)
+> ```
+
+| Name           | Description                    |
+| -------------- | ------------------------------ |
+| _keyword-only_ |                                |
+| `id`           | 可选的文档 ID。~~Optional[str]~~ |
+| **RETURNS**    | 中心音频对象。~~Audio~~        |
+
+异步程序使用 `await source.aload(...)`。
+
+## AudioSource.probe {id="audio-source-probe",tag="method"}
+
+读取来源的格式和时长信息，但不解码音频样本。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import AudioSource
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> source = AudioSource.from_url(URL)
+> info = source.probe()
+>
+> print(info.sample_rate, info.channels)
+> print(info.frame_count, info.duration_ms)
+> ```
+
+| Name        | Description                              |
+| ----------- | ---------------------------------------- |
+| **RETURNS** | 音频格式、帧数和时长。~~AudioInfo~~      |
+
+异步环境使用 `await source.aprobe()`，返回相同的 [`AudioInfo`](#audio-info)。
+
+## AudioSource.stream {id="audio-source-stream",tag="method"}
+
+创建与 [`Audio`](#audio) 同级的 [`AudioStream`](#audio-stream)，按固定目标时长
+逐块解码。创建流时只探测格式，不读取完整波形。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import AudioSource
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> stream = AudioSource.from_url(URL).stream(chunk_size_ms=100, id="call-001")
+>
+> for chunk in stream:
+>     print(chunk.offset_ms, stream.position_ms, stream.timeline("mono").duration_ms)
+>
+> audio = stream.to_audio()
+> ```
+
+| Name            | Description                                        |
+| --------------- | -------------------------------------------------- |
+| `chunk_size_ms` | 每块的目标时长，默认为 `100`。~~int~~              |
+| _keyword-only_  |                                                    |
+| `id`            | 可选的文档 ID。~~Optional[str]~~                   |
+| **RETURNS**     | 可同步或异步消费的音频流。~~AudioStream~~          |
+
+同一个 `AudioStream` 可以使用普通 `for` 或 `async for`，但一次流实例不能混合同步与
+异步消费。
+
+## AudioSource properties {id="audio-source-properties",tag="properties"}
+
+| Name          | Description                                                    |
+| ------------- | -------------------------------------------------------------- |
+| `kind`        | 来源类型。~~Literal["path", "url", "bytes", "base64", "pcm", "modelscope"]~~ |
+| `path`        | Path 来源的路径，否则为 `None`。~~Optional[str]~~              |
+| `repo_id`     | ModelScope 仓库 ID，否则为 `None`。~~Optional[str]~~           |
+| `file_path`   | ModelScope 仓库内路径，否则为 `None`。~~Optional[str]~~        |
+| `revision`    | ModelScope revision，否则为 `None`。~~Optional[str]~~          |
+| `url`         | URL 来源的地址，否则为 `None`。~~Optional[str]~~               |
+| `bytes`       | 编码字节，否则为 `None`。~~Optional[bytes]~~                   |
+| `base64`      | base64 内容，否则为 `None`。~~Optional[str]~~                  |
+| `pcm`         | PCM 字节，否则为 `None`。~~Optional[bytes]~~                   |
+| `sample_rate` | PCM 采样率，否则为 `None`。~~Optional[int]~~                   |
+| `channels`    | PCM 声道数，否则为 `None`。~~Optional[int]~~                   |
+
+## AudioInfo {id="audio-info",tag="class"}
+
+尚未解码样本的音频元信息。`AudioSource.probe()` 返回该对象；
+[`Audio`](#audio) 也会把它保存在 `info` 属性中并随文档持久化。
+
+| Name            | Description                                  |
+| --------------- | -------------------------------------------- |
+| `sample_rate`   | 原始采样率。~~int~~                          |
+| `channels`      | 原始声道数。~~int~~                          |
+| `frame_count`   | 每个声道的有效采样帧数。~~int~~              |
+| `duration_ms`   | 根据帧数计算的浮点毫秒时长。~~float~~        |
+| `source_format` | 原始编码、采样率和声道。~~AudioFormat~~      |
+
+## Waveform {id="waveform",tag="class"}
+
+解码后的 `float32` 音频样本。`Waveform` 是内存中的波形，不是数据库记录。
+
+## Waveform.\_\_init\_\_ {id="waveform-init",tag="method"}
+
+用样本数组直接构造音频。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import Waveform
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> loaded = Waveform.from_url(URL).to_mono().resample(16_000)
+> audio = Waveform(loaded.samples, sample_rate=16_000, channels=1)
+> print(audio.frame_count, audio.duration_ms)
+> ```
+
+| Name          | Description                                              |
+| ------------- | -------------------------------------------------------- |
+| `samples`     | 可转换为 NumPy 数组的样本，多声道按帧交错。~~ArrayLike~~ |
+| `sample_rate` | 每秒采样数。~~int~~                                      |
+| `channels`    | 声道数，默认为 `1`。~~int~~                              |
+
+## Waveform.from\_\* {id="waveform-factories",tag="class methods"}
+
+直接创建并解码 `Waveform`。支持 `from_path()`、`from_url()`、`from_modelscope()`、
+`from_bytes()`、`from_base64()`、`from_pcm()` 和 `from_source()`；参数与对应的
+`AudioSource.from_*()` 一致。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import Waveform, AudioSource
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> source = AudioSource.from_url(URL)
+> audio = Waveform.from_source(source)
+> print(audio.sample_rate, audio.channels)
+> ```
+
+| Name        | Description                 |
+| ----------- | --------------------------- |
+| **RETURNS** | 解码后的完整音频。~~Waveform~~ |
+
+## Waveform properties {id="waveform-properties",tag="properties"}
+
+| Name            | Description                                 |
+| --------------- | ------------------------------------------- |
+| `samples`       | 解码后的样本副本。~~NDArray[float32]~~      |
+| `sample_rate`   | 每秒采样数。~~int~~                         |
+| `channels`      | 声道数。~~int~~                             |
+| `frame_count`   | 音频帧数。~~int~~                           |
+| `duration_ms`   | 精确时长，可能包含小数毫秒。~~float~~       |
+| `source_format` | 原始音频格式信息。~~Optional[AudioFormat]~~ |
+
+## Waveform.to_mono {id="waveform-to-mono",tag="method"}
+
+将所有声道平均混合为单声道，不修改原对象。
+
+| Name        | Description               |
+| ----------- | ------------------------- |
+| **RETURNS** | 新的单声道音频。~~Waveform~~ |
+
+## Waveform.channel {id="waveform-channel",tag="method"}
+
+提取指定声道。
+
+| Name        | Description                    |
+| ----------- | ------------------------------ |
+| `index`     | 从 `0` 开始的声道索引。~~int~~ |
+| **RETURNS** | 提取的单声道音频。~~Waveform~~    |
+
+## Waveform.resample {id="waveform-resample",tag="method"}
+
+转换采样率，不修改原对象。
+
+| Name          | Description               |
+| ------------- | ------------------------- |
+| `sample_rate` | 目标采样率。~~int~~       |
+| **RETURNS**   | 重采样后的音频。~~Waveform~~ |
+
+## Waveform.slice_ms {id="waveform-slice",tag="method"}
+
+按毫秒范围截取音频。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import Waveform
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> audio = Waveform.from_url(URL)
+> clip = audio.slice_ms(1_000, 3_000)
+> print(clip.duration_ms)
+> ```
+
+| Name        | Description             |
+| ----------- | ----------------------- |
+| `start_ms`  | 截取起始时间。~~int~~   |
+| `end_ms`    | 截取结束时间。~~int~~   |
+| **RETURNS** | 截取后的音频。~~Waveform~~ |
+
+## Waveform.split_at_low_energy {id="waveform-split",tag="method"}
+
+在低能量位置拆分长音频。
+
+| Name              | Description                       |
+| ----------------- | --------------------------------- |
+| `max_duration_ms` | 单段最大时长。~~int~~             |
+| **RETURNS**       | 拆分后的音频列表。~~List[Waveform]~~ |
+
+## Waveform.display {id="waveform-display",tag="method"}
+
+在 IPython 或 Notebook 中播放全部或部分音频。
+
+| Name        | Description                            |
+| ----------- | -------------------------------------- |
+| `start_ms`  | 可选播放起点。~~Optional[int]~~        |
+| `end_ms`    | 可选播放终点。~~Optional[int]~~        |
+| `autoplay`  | 是否自动播放，默认为 `False`。~~bool~~ |
+| **RETURNS** | 无返回值。~~None~~                     |
+
+## AudioStream {id="audio-stream",tag="class"}
+
+逐步增长的流式音频文档，由 [`AudioSource.stream()`](#audio-source-stream) 创建。
+它与 [`Audio`](#audio) 处于同一层级，提供相同的 `id`、`source`、`info`、
+`metadata`、`timelines`、`timeline()` 和 `as_waveform()` 访问方式；区别是波形和
+时间轴只覆盖已经迭代到的音频。
+
+每次取得 [`AudioChunk`](#audio-chunk) 前，该块会先追加到流中。因此模型处理当前
+chunk 时，可以读取包括当前块在内的累计波形，并给任意已接收历史范围添加标注；
+超过 `position_ms` 的未来范围会被拒绝。
+
+`AudioStream` 提供与 [`AudioSource`](#audio-source) 对称的便捷构造器，默认
+`chunk_size_ms=100`，都接受 keyword-only 的可选 `id`：
+
+| Method | Input |
+| --- | --- |
+| `from_path(path, ...)` | 本地文件路径 |
+| `from_url(url, ...)` | HTTP、HTTPS 或 file URL |
+| `from_modelscope(repo_id, file_path, ...)` | ModelScope 数据集中的单个音频文件 |
+| `from_bytes(data, ...)` | WAV、MP3 等编码音频字节 |
+| `from_base64(data, ...)` | 编码音频的 base64 字符串 |
+| `from_pcm(data, sample_rate, channels=1, ...)` | PCM S16LE 原始字节 |
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import AudioStream
+> from osc_data.annotation import Speech, Transcription
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> stream = AudioStream.from_url(URL, chunk_size_ms=1_000, id="call-001")
+>
+> for chunk in stream:
+>     timeline = chunk.timeline("mono")
+>     print(stream.position_ms, timeline.duration_ms)
+>
+>     timeline.annotate(
+>         0,
+>         timeline.duration_ms,
+>         Speech(transcription=Transcription("甚至出现交易几乎停滞的情况")),
+>         is_reference=True,
+>     )
+> audio = stream.to_audio()
+> ```
+
+| Name            | Description                                                   |
+| --------------- | ------------------------------------------------------------- |
+| `position_ms`   | 当前已接收音频的结束位置。~~int~~                             |
+| `is_complete`   | 是否已消费到来源结尾。~~bool~~                                |
+| `is_closed`     | 是否已经关闭。~~bool~~                                        |
+| `as_waveform()` | 返回当前累计波形。~~Waveform~~                                |
+| `display(...)`  | 在 Jupyter 中播放当前累计波形。~~None~~                       |
+| `timeline()`    | 返回指定声道的增长中时间轴。~~Optional[Timeline]~~            |
+| `to_audio()`    | 完整消费后零重复解码地转换为 `Audio`。~~Audio~~               |
+| `close()`       | 关闭流；关闭后不能继续迭代或转换。~~None~~                    |
+
+`async for chunk in stream` 使用同一组属性和方法。一个实例一旦开始同步或异步消费，
+后续就必须保持该模式。`to_audio()` 只接受完整流，并保留累计波形、时间轴、标注和
+metadata。
+
+## AudioChunk {id="audio-chunk",tag="class"}
+
+流式解码产生的当前局部音频块。它与父 [`AudioStream`](#audio-stream) 共享文档
+`id`、`source`、可修改 `metadata` 和全局 `timelines`，但 `info` 与
+`as_waveform()` 只描述当前块。旧 chunk 的局部波形保持不变，共享 timeline 则会随
+流继续增长。
+
+| Name          | Description                                                |
+| ------------- | ---------------------------------------------------------- |
+| `id`          | 与父 AudioStream 相同的文档 ID。~~str~~                    |
+| `source`      | 与父 AudioStream 相同的 AudioSource。~~AudioSource~~       |
+| `info`        | 只描述当前块的音频信息。~~AudioInfo~~                      |
+| `metadata`    | 与父 AudioStream 共享的字典。~~Dict[str, JsonValue]~~      |
+| `timelines`   | 与父 AudioStream 共享的全局时间轴。~~Dict[str, Timeline]~~ |
+| `index`       | 当前块从零开始的流内序号。~~int~~                          |
+| `offset_ms`   | 当前块相对原音频的起始偏移。~~int~~                        |
+| `end_ms`      | 当前块在完整音频中的结束位置。~~int~~                      |
+| `duration_ms` | 当前块时长。~~float~~                                      |
+| `is_final`    | 是否为流中的最后一块。~~bool~~                             |
+
+`as_waveform(channel=None)` 返回当前块的波形；`timeline(channel)` 返回父
+[`AudioStream`](#audio-stream) 当前增长到的全局时间轴；
+`to_timeline_range(start_ms, end_ms)` 把块内相对范围转换为共享时间轴中的全局范围。
+`display(start_ms=None, end_ms=None, autoplay=False)` 直接播放当前 chunk，时间参数
+使用 chunk 内的局部坐标。波形变换统一通过 `chunk.as_waveform()` 返回的
+[`Waveform`](#waveform) 完成。
+
+## Audio {id="audio",tag="class"}
+
+`osc_data.audio.Audio` 是唯一的 Python 公共 `Audio` 类，既支持媒体加载和保存，
+也支持时间轴与标注。它包含文档 ID、[`AudioSource`](#audio-source)、
+[`AudioInfo`](#audio-info)、业务元数据、各声道 [`Timeline`](#timeline) 和完整
+运行时 [`Waveform`](#waveform)。数据库不会持久化浮点样本。
+
+## Audio.\_\_init\_\_ {id="audio-init",tag="method"}
+
+`Audio(uri=...)` 保留原有的媒体构造方式；调用 `load(sample_rate=..., mono=...)`
+解码数据，调用 `save(path, format=None)` 保存。也可以直接提供 `data` 和
+`sample_rate`。参阅[音频处理](/docs/audio)了解媒体 API。
+
+已有 `AudioSource` 时，用 `Audio.from_source(source, id=...)` 或
+[`AudioSource.load()`](#audio-source-load) 解码并创建时间轴。
+单声道创建 `mono`，双声道创建 `left` 和 `right`，更多声道继续以 `2`、`3` 等编号。
+每条 timeline 的整数毫秒时长由 `info` 向上取整得到。异步程序可用
+`await source.aload(id=...)` 或 `await Audio.afrom_source(source, id=...)`。
+
+## Audio.from_\* {id="audio-from",tag="static methods"}
+
+不需要先显式创建 [`AudioSource`](#audio-source) 的便捷构造器。所有方法完整解码
+音频并自动创建各声道 timeline，且都接受 keyword-only 的可选 `id`。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import Audio
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> audio = Audio.from_url(URL, id="call-001")
+> print(audio.id, audio.info.duration_ms)
+> ```
+
+| Method | Input |
+| --- | --- |
+| `from_source(source, *, id=None)` | `AudioSource`、路径或 URL |
+| `from_path(path, *, id=None)` | 本地文件路径 |
+| `from_url(url, *, id=None)` | HTTP、HTTPS 或 file URL |
+| `from_modelscope(repo_id, file_path, *, revision=None, id=None)` | ModelScope 数据集中的单个音频文件 |
+| `from_bytes(data, *, id=None)` | WAV、MP3 等编码音频字节 |
+| `from_base64(data, *, id=None)` | 编码音频的 base64 字符串 |
+| `from_pcm(data, sample_rate, channels=1, *, id=None)` | PCM S16LE 原始字节 |
+
+## Audio waveform methods {id="audio-waveform",tag="methods"}
+
+| API | Description |
+| --- | --- |
+| `as_waveform()` | 返回完整波形。~~Waveform~~ |
+| `display(start_ms=None, end_ms=None, autoplay=False)` | 在 Jupyter 中播放全部或部分音频。~~None~~ |
+
+## Audio.timeline {id="audio-timeline",tag="method"}
+
+查询指定声道的 timeline，省略时查询 `mono`；不存在时返回 `None`，不会隐式创建。
+
+| Name        | Description                                                   |
+| ----------- | ------------------------------------------------------------- |
+| `channel`   | `"mono"`、`"left"`、`"right"` 或非负索引。~~Union[str, int]~~ |
+| **RETURNS** | 已有 timeline，或 `None`。~~Optional[Timeline]~~              |
+
+## Audio.ensure_timeline {id="audio-ensure-timeline",tag="method"}
+
+返回已有 timeline，或创建一个新的 timeline。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import AudioSource
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> audio = AudioSource.from_url(URL).load(id="example")
+>
+> left = audio.ensure_timeline("left")
+> right = audio.ensure_timeline("right")
+>
+> assert left.duration_ms == right.duration_ms
+> ```
+
+| Name          | Description                                                             |
+| ------------- | ----------------------------------------------------------------------- |
+| `channel`     | 声道名称或索引。~~Union[str, int]~~                                     |
+| `duration_ms` | 可选校验时长；省略时使用 `info`。~~Optional[Union[int, float]]~~ |
+| **RETURNS**   | 已存在或新创建的 timeline。~~Timeline~~                                 |
+
+如果显式 duration 无效、与文档时长不一致，或 channel 参数无效，会抛出 `ValueError`。
+
+## Audio.remove_timeline {id="audio-remove-timeline",tag="method"}
+
+删除指定声道的 timeline。
+
+| Name        | Description                         |
+| ----------- | ----------------------------------- |
+| `channel`   | 声道名称或索引。~~Union[str, int]~~ |
+| **RETURNS** | 是否存在并成功删除。~~bool~~        |
+
+## Audio.validate {id="audio-validate",tag="method"}
+
+检查 audio ID、各声道 duration、annotation 范围以及 reference/prediction 的
+source 约束。
+
+| Name        | Description        |
+| ----------- | ------------------ |
+| **RETURNS** | 无返回值。~~None~~ |
+
+## Audio properties {id="audio-properties",tag="properties"}
+
+| Name         | Description                                        |
+| ------------ | -------------------------------------------------- |
+| `id`         | 音频记录 ID。~~str~~                               |
+| `source`     | 原始音频来源。~~AudioSource~~                      |
+| `info`       | 已探测并持久化的音频信息。~~AudioInfo~~            |
+| `timelines`  | 按声道名称索引的 timeline。~~Dict[str, Timeline]~~ |
+| `metadata`   | 可修改的 JSON 业务元数据。~~Dict[str, Any]~~       |
+| `uri`        | 媒体路径或 URL；并非所有来源都有 URI。 |
+| `data`       | 已加载的 `float32` 样本；数据库延迟加载的记录可能未填充。 |
+| `sample_rate` | 采样率（Hz）。 |
+| `duration_s` / `duration_ms` | 媒体时长（秒 / 毫秒）。 |
+
+## Timeline {id="timeline",tag="class"}
+
+某个声道上的时间轴。参考真值保存在 `reference`，模型预测保存在 `prediction`，两者
+都是 [`AudioEvent`](#audio-event) 列表，其中语音是 [`Speech`](#speech)。
+
+| Name          | Description                                                        |
+| ------------- | ------------------------------------------------------------------ |
+| `id`          | Timeline 唯一 ID。~~str~~                                          |
+| `audio_id`    | 所属 Audio ID，可修改。~~str~~                                     |
+| `duration_ms` | Timeline 总时长。~~int~~                                           |
+| `reference`   | 参考事件列表。语音是 `Speech`，其余是 `AudioEvent`。~~List[AudioEvent]~~ |
+| `prediction`  | 预测事件列表，每条都带非空 `source`。~~List[AudioEvent]~~          |
+
+`as_waveform()` 返回该声道的完整波形；`display()` 可直接播放该声道的全部或部分音频。
+写入事件用 [`Timeline.annotate()`](#timeline-annotate)，删除单条事件用
+[`Timeline.remove()`](#timeline-remove)。参考转写由 `reference_transcript` 提供；
+预测来源的转写、删除与改名分别由
+[`prediction_transcript()`](#timeline-prediction-transcript)、
+[`remove_predictions()`](#timeline-remove-predictions) 和
+[`relabel_prediction_source()`](#timeline-relabel-prediction-source) 提供。
+
+事件直接暴露自己的 `id`、`name`、`start_ms`、`end_ms`、`source` 和 `confidence`；
+语音额外暴露 `language`、`speaker` 和 `transcription`，不再有独立的包裹对象，也没有
+`transcriptions`、`activities`、`speakers` 这类顶层便捷属性。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import AudioSource
+> from osc_data.annotation import Speech, Transcription
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> timeline = AudioSource.from_url(URL).load().timeline("mono")
+> timeline.annotate(
+>     0,
+>     timeline.duration_ms,
+>     Speech(transcription=Transcription("甚至出现交易几乎停滞的情况")),
+>     is_reference=True,
+> )
+>
+> for event in timeline.reference:
+>     print(event.id, event.start_ms, event.end_ms, event.name)
+>
+> for event in timeline.prediction:
+>     print(event.source, event.name)
+> ```
+
+## Timeline.eval {id="timeline-eval",tag="method"}
+
+使用 reference 评估 prediction。不传 source 时自动评测全部可用来源；也可以为转写
+和 Activity 分别指定一个或多个来源。转写默认先执行内嵌中文 TN，再计算 CER。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import AudioSource
+> from osc_data.annotation import Speech, Transcription
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> doc = AudioSource.from_url(URL).load()
+> timeline = doc.timeline("mono")
+> text = "甚至出现交易几乎停滞的情况"
+>
+> timeline.annotate(
+>     0,
+>     timeline.duration_ms,
+>     Speech(language="zh", transcription=Transcription(text)),
+>     is_reference=True,
+> )
+> timeline.annotate(
+>     0, timeline.duration_ms, Speech(), is_reference=False, source="silero-vad"
+> )
+> timeline.annotate(
+>     0,
+>     timeline.duration_ms,
+>     Speech(language="zh", transcription=Transcription(text)),
+>     is_reference=False,
+>     source="qwen-asr",
+> )
+>
+> result = timeline.eval()
+> print(
+>     result.transcription["qwen-asr"].cer,
+>     result.activity["silero-vad"].f1,
+> )
+> ```
+
+| Name            | Description                                                   |
+| --------------- | ------------------------------------------------------------- |
+| _keyword-only_  |                                                               |
+| `transcription` | 转写来源或来源列表；省略时自动发现。~~Optional[str \| List[str]]~~ |
+| `activity`      | Activity 来源或来源列表；省略时自动发现。~~Optional[str \| List[str]]~~ |
+| `normalize`     | 是否执行内嵌中文 TN，默认为 `True`。~~bool~~                  |
+| `traditional_to_simple` | 是否繁转简，默认为 `True`。~~bool~~                  |
+| `full_to_half`  | 是否全角转半角，默认为 `True`。~~bool~~                       |
+| `remove_erhua`  | 是否去除儿化音“儿”，默认为 `True`。~~bool~~                   |
+| `remove_interjections` | 是否去除语气词，默认为 `True`。~~bool~~              |
+| `remove_puncts` | 是否去除标点，默认为 `True`。~~bool~~                         |
+| **RETURNS**     | 按任务和 source 分组的结果。~~TimelineEvaluation~~            |
+
+不传两个 source 参数时自动评测全部具有 reference 的任务。只传一个参数时只评测该
+任务。显式指定的 reference 或 prediction 不存在，以及完全没有可评测内容时，抛出
+[`AsrDataError`](#osc-data-error)。
+
+## TimelineEvaluation {id="timeline-evaluation",tag="class"}
+
+`Timeline.eval()` 的组合结果。两个属性都以 prediction source 为键；没有评测的任
+务返回空字典。
+
+| Name            | Description                                             |
+| --------------- | ------------------------------------------------------- |
+| `transcription` | 各转写来源的结果。~~Dict[str, TranscriptionEvaluation]~~ |
+| `activity`      | 各 Activity 来源的结果。~~Dict[str, ActivityEvaluation]~~ |
+
+## TranscriptionEvaluation {id="transcription-evaluation",tag="class"}
+
+转写的原始文本、标准化文本与字符级指标。
+
+| Name                    | Description                          |
+| ----------------------- | ------------------------------------ |
+| `source`                | prediction 来源。~~str~~             |
+| `reference`             | 原始参考文本。~~str~~                |
+| `hypothesis`            | 原始预测文本。~~str~~                |
+| `normalized_reference`  | 标准化后的参考文本。~~str~~          |
+| `normalized_hypothesis` | 标准化后的预测文本。~~str~~          |
+| `normalization`         | `"zh_tn"` 或 `"none"`。~~str~~       |
+| `matches`               | 匹配字符数。~~int~~                  |
+| `substitutions`         | 替换字符数。~~int~~                  |
+| `deletions`             | 删除字符数。~~int~~                  |
+| `insertions`            | 插入字符数。~~int~~                  |
+| `reference_chars`       | 参考文本字符数。~~int~~              |
+| `hypothesis_chars`      | 预测文本字符数。~~int~~              |
+| `cer`                   | 字符错误率。~~float~~                |
+| `precision`             | 字符级准确率。~~float~~              |
+| `recall`                | 字符级召回率。~~float~~              |
+| `f1`                    | 字符级 F1。~~float~~                 |
+| `exact_match`           | 标准化后的文本是否完全相同。~~bool~~ |
+
+## ActivityEvaluation {id="activity-evaluation",tag="class"}
+
+基于毫秒区间计算的声音事件检测结果。整体指标忽略事件名称，并在评测前合并全部重叠或
+首尾相接的事件区间；语音（事件名 `"speech"`）和非语音事件都参与。
+
+| Name                | Description                               |
+| ------------------- | ----------------------------------------- |
+| `source`            | prediction 来源。~~str~~                  |
+| `reference_ms`      | 参考活动总时长。~~int~~                   |
+| `predicted_ms`      | 预测活动总时长。~~int~~                   |
+| `true_positive_ms`  | 正确预测为活动的时长。~~int~~             |
+| `true_negative_ms`  | 正确预测为无活动的时长。~~int~~           |
+| `false_positive_ms` | 误报活动的时长。~~int~~                   |
+| `false_negative_ms` | 漏报活动的时长。~~int~~                   |
+| `precision`         | 区间准确率。~~float~~                     |
+| `recall`            | 区间召回率。~~float~~                     |
+| `f1`                | 区间 F1。~~float~~                        |
+| `iou`               | reference 与 prediction 的 IoU。~~float~~ |
+| `events`            | 按事件名称分组的事件级结果。~~Dict[str, ActivityEventEvaluation]~~ |
+
+reference 至少有一条事件才表示该 timeline 已完成事件标注；区间之外的部分视为无事件。
+没有 reference 时自动模式不会评测该任务。
+
+## ActivityEventEvaluation {id="activity-event-evaluation",tag="class"}
+
+单个 `event` 的 one-vs-rest 区间评测结果，字段与 `ActivityEvaluation` 的混淆矩阵
+和指标一致，并额外提供 `event`。事件名称来自 reference 与 prediction 中出现的
+[`AudioEvent.name`](#audio-event-properties)；语音固定为 `"speech"`。
+
+| Name                | Description                                  |
+| ------------------- | -------------------------------------------- |
+| `event`             | 当前事件名称。~~str~~                        |
+| `reference_ms`      | 参考事件总时长。~~int~~                      |
+| `predicted_ms`      | 预测事件总时长。~~int~~                      |
+| `true_positive_ms`  | 正确预测该事件的时长。~~int~~                |
+| `true_negative_ms`  | 正确预测为非该事件的时长。~~int~~            |
+| `false_positive_ms` | 误报该事件的时长。~~int~~                    |
+| `false_negative_ms` | 漏报该事件的时长。~~int~~                    |
+| `precision`         | 事件区间 precision。~~float~~                |
+| `recall`            | 事件区间 recall。~~float~~                   |
+| `f1`                | 事件区间 F1。~~float~~                       |
+| `iou`               | 事件 reference 与 prediction 的 IoU。~~float~~ |
+
+## evaluate_dataset {id="evaluate-dataset",tag="function"}
+
+聚合内存中的多个 Audio。每条 timeline 独立计算编辑距离或时间混淆矩阵，再累加
+原始统计量。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import AudioSource
+> from osc_data.speech_metrics import evaluate_dataset
+> from osc_data.annotation import Speech, Transcription
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> text = "甚至出现交易几乎停滞的情况"
+> docs = []
+> for audio_id, prediction in [
+>     ("sample-1", text),
+>     ("sample-2", "甚至出现交易停滞的情况"),
+> ]:
+>     doc = AudioSource.from_url(URL).load(id=audio_id)
+>     timeline = doc.timeline("mono")
+>     timeline.annotate(
+>         0,
+>         timeline.duration_ms,
+>         Speech(transcription=Transcription(text)),
+>         is_reference=True,
+>     )
+>     timeline.annotate(
+>         0,
+>         timeline.duration_ms,
+>         Speech(transcription=Transcription(prediction)),
+>         is_reference=False,
+>         source="qwen-asr",
+>     )
+>     docs.append(doc)
+>
+> result = evaluate_dataset(
+>     docs,
+>     transcription="qwen-asr",
+> )
+> print(result.transcription["qwen-asr"].cer)
+> print(result.transcription["qwen-asr"].coverage)
+> ```
+
+| Name            | Description                                                   |
+| --------------- | ------------------------------------------------------------- |
+| `docs`          | 要评测的 Audio 列表。~~List[Audio]~~                    |
+| _keyword-only_  |                                                               |
+| `transcription` | 转写来源或来源列表；省略时自动发现。~~Optional[str \| List[str]]~~ |
+| `activity`      | Activity 来源或来源列表；省略时自动发现。~~Optional[str \| List[str]]~~ |
+| `normalize`     | 是否执行中文 TN，默认为 `True`。~~bool~~                      |
+| `traditional_to_simple` | 是否繁转简，默认为 `True`。~~bool~~                  |
+| `full_to_half`  | 是否全角转半角，默认为 `True`。~~bool~~                       |
+| `remove_erhua`  | 是否去除儿化音“儿”，默认为 `True`。~~bool~~                   |
+| `remove_interjections` | 是否去除语气词，默认为 `True`。~~bool~~              |
+| `remove_puncts` | 是否去除标点，默认为 `True`。~~bool~~                         |
+| **RETURNS**     | 数据集级聚合结果。~~DatasetEvaluation~~                       |
+
+## DatasetEvaluation {id="dataset-evaluation",tag="class"}
+
+数据集级组合结果。
+
+| Name            | Description                                                    |
+| --------------- | -------------------------------------------------------------- |
+| `documents`     | 输入文档数量。~~int~~                                          |
+| `timelines`     | 输入 timeline 数量。~~int~~                                    |
+| `transcription` | 各来源的 corpus CER 结果。~~Dict[str, DatasetTranscriptionEvaluation]~~ |
+| `activity`      | 各来源的总体区间结果。~~Dict[str, DatasetActivityEvaluation]~~ |
+
+`DatasetTranscriptionEvaluation` 提供 `cer`、`substitutions`、`deletions`、
+`insertions`、`reference_chars`、`hypothesis_chars`、`exact_match_rate` 和字符级
+precision、recall、F1。`DatasetActivityEvaluation` 提供累计的 TP、TN、FP、FN 毫
+秒数及 precision、recall、F1、IoU；其 `events` 属性保存各事件类别的聚合结果。
+
+两种结果都提供：
+
+| Name                     | Description                               |
+| ------------------------ | ----------------------------------------- |
+| `evaluated_documents`    | 实际参与该 source 评测的文档数。~~int~~   |
+| `evaluated_timelines`    | 实际参与评测的 timeline 数。~~int~~       |
+| `unannotated_timelines`  | 缺少对应 reference 的 timeline 数。~~int~~ |
+| `missing_predictions`    | 有 reference 但缺少该 source 的数量。~~int~~ |
+| `coverage`               | `evaluated / (evaluated + missing)`。~~float~~ |
+| `unannotated_ids`        | 未标注的 `audio_id:channel` 列表。~~List[str]~~ |
+| `missing_prediction_ids` | 缺少预测的 `audio_id:channel` 列表。~~List[str]~~ |
+
+## DatasetSpeakerEvaluation {id="dataset-speaker-evaluation",tag="class"}
+
+`AudioDB.eval_speaker()` 的单来源结果。评测在每条 timeline 内对 reference 与
+prediction speaker label 做最佳一一映射，因此 `alice/bob` 与
+`speaker_0/speaker_1` 的命名差异不会单独计为错误。
+
+| Name                   | Description                                      |
+| ---------------------- | ------------------------------------------------ |
+| `reference_speaker_ms` | Reference speaker-time 总量。~~int~~             |
+| `predicted_speaker_ms` | Prediction speaker-time 总量。~~int~~            |
+| `correct_speaker_ms`   | 最佳映射后正确归属的 speaker-time。~~int~~       |
+| `missed_speaker_ms`    | 漏检 speaker-time。~~int~~                       |
+| `false_alarm_ms`       | 误检 speaker-time。~~int~~                       |
+| `speaker_confusion_ms` | 检出但归属错误的 speaker-time。~~int~~           |
+| `der`                  | `(missed + false_alarm + confusion) / reference`。~~float~~ |
+| `coverage`             | 有 prediction 的已标注 timeline 比例。~~float~~  |
+
+## Timeline.reference {id="timeline-reference",tag="property"}
+
+参考真值事件列表，元素是 [`AudioEvent`](#audio-event)，其中语音是 [`Speech`](#speech)。
+Reference 事件的 `source` 始终为 `None`。相同 `name` 的非语音事件不得重叠；两段语音
+只有在双方都有说话人且名字不同时才允许重叠；时间范围采用 `[start_ms, end_ms)`，首尾
+相接不算重叠。完整规则见
+[标注校验规范](/asr/annotations#validation)。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import AudioSource
+> from osc_data.annotation import Speech
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> timeline = AudioSource.from_url(URL).load().timeline("mono")
+> timeline.annotate(0, timeline.duration_ms, Speech())
+>
+> for event in timeline.reference:
+>     print(event.id, event.start_ms, event.end_ms, event.name)
+> ```
+
+| Name        | Description                        |
+| ----------- | ---------------------------------- |
+| **RETURNS** | 参考事件列表。~~List[AudioEvent]~~ |
+
+需要筛选时直接在 Python 侧遍历 `timeline.reference` 并按事件属性过滤；不存在独立的
+`spans` 集合对象。
+
+## Timeline.prediction {id="timeline-prediction",tag="property"}
+
+模型或处理流程输出的预测事件列表，元素同样是 [`AudioEvent`](#audio-event) 或
+[`Speech`](#speech)。每条预测事件的 `source` 都非空。每个 `source` 独立应用与
+reference 相同的事件重叠规则；不同 `source` 之间可以重叠。`source` 区分大小写且不会
+自动去除首尾空白。完整规则见
+[标注校验规范](/asr/annotations#validation)。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import AudioSource
+> from osc_data.annotation import Speech
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> timeline = AudioSource.from_url(URL).load().timeline("mono")
+> timeline.annotate(
+>     0, timeline.duration_ms, Speech(), is_reference=False, source="silero-vad"
+> )
+>
+> for event in timeline.prediction:
+>     print(event.source, event.name, event.start_ms, event.end_ms)
+>
+> vad = [event for event in timeline.prediction if event.source == "silero-vad"]
+> ```
+
+| Name        | Description                        |
+| ----------- | ---------------------------------- |
+| **RETURNS** | 预测事件列表。~~List[AudioEvent]~~ |
+
+没有按来源分组的 `sources` 字典或 `by_source()` 方法；需要某个来源的事件时，直接遍历
+`timeline.prediction` 并按 `event.source` 过滤。
+
+## Timeline.annotate {id="timeline-annotate",tag="method"}
+
+Timeline 唯一的标注写入口。`is_reference=True` 写入参考答案，此时必须省略
+`source`；`is_reference=False` 写入模型预测，此时必须提供非空 `source`。第三个参数
+接受 [`AudioEvent`](#audio-event) 或派生的 [`Speech`](#speech)，不接受纯字符串。
+时间范围必须满足 `0 <= start_ms` 且 `start_ms < end_ms <= timeline.duration_ms`。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import Audio
+> from osc_data.annotation import AudioEvent, Speech, Speaker, Transcription
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> timeline = Audio.from_url(URL).timeline("mono")
+>
+> music = timeline.annotate(
+>     0, timeline.duration_ms, AudioEvent("music", confidence=0.98), is_reference=True
+> )
+> speech = timeline.annotate(
+>     0,
+>     timeline.duration_ms,
+>     Speech(
+>         language="zh",
+>         speaker=Speaker("agent", gender="female"),
+>         transcription=Transcription("甚至出现交易几乎停滞的情况"),
+>     ),
+>     is_reference=False,
+>     source="diarization-v2",
+> )
+> print(music.name, speech.source, speech.speaker.name)
+> ```
+
+| Name             | Description                                                       |
+| ---------------- | ----------------------------------------------------------------- |
+| `start_ms`       | 起始时间，`0 <= start_ms`。~~int~~                                |
+| `end_ms`         | 结束时间，`start_ms < end_ms <= duration_ms`。~~int~~             |
+| `event`          | 基类事件或语音事件。~~AudioEvent~~                                |
+| _keyword-only_   |                                                                   |
+| `is_reference`   | 是否写入参考答案，默认为 `True`。~~bool~~                         |
+| `source`         | Prediction 的模型或流程；reference 必须省略。~~Optional[str]~~    |
+| **RETURNS**      | 写入后的事件；语音返回 `Speech`。~~AudioEvent~~                   |
+
+返回值是写入后事件的副本，不是可回写的活动句柄；需要改内容时先
+[`Timeline.remove()`](#timeline-remove) 再重新写入，或对预测来源使用
+[`relabel_prediction_source()`](#timeline-relabel-prediction-source)。带时间范围的
+token 必须完全位于所属 [`Speech`](#speech) 的范围内。
+
+## Timeline.remove {id="timeline-remove",tag="method"}
+
+按事件 ID 删除一条 reference 或 prediction 事件。
+
+| Name        | Description                     |
+| ----------- | ------------------------------- |
+| `event_id`  | 要删除的事件 ID。~~str~~        |
+| **RETURNS** | 找到并删除时为 `True`。~~bool~~ |
+
+## Timeline.reference_transcript {id="timeline-reference-transcript",tag="property"}
+
+按语音开始时间组合参考语音事件中的转写全文，得到 [`Transcript`](#transcript)。没有
+语音或语音没有转写时文本为空。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import AudioSource
+> from osc_data.annotation import Speech, Transcription
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> timeline = AudioSource.from_url(URL).load().timeline("mono")
+> timeline.annotate(
+>     0,
+>     timeline.duration_ms,
+>     Speech(
+>         language="zh",
+>         transcription=Transcription("甚至出现交易几乎停滞的情况"),
+>     ),
+> )
+>
+> result = timeline.reference_transcript
+> print(result.text)
+> print(result.language)
+> ```
+
+| Name        | Description                  |
+| ----------- | ---------------------------- |
+| **RETURNS** | 组合后的转写。~~Transcript~~ |
+
+## Timeline.prediction_transcript {id="timeline-prediction-transcript",tag="method"}
+
+组合指定预测来源的转写。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import AudioSource
+> from osc_data.annotation import Speech, Transcription
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> timeline = AudioSource.from_url(URL).load().timeline("mono")
+> timeline.annotate(
+>     0,
+>     timeline.duration_ms,
+>     Speech(transcription=Transcription("甚至出现交易几乎停滞的情况")),
+>     is_reference=False,
+>     source="whisper-large",
+> )
+>
+> result = timeline.prediction_transcript("whisper-large")
+> print(result.text)
+> ```
+
+| Name        | Description                  |
+| ----------- | ---------------------------- |
+| `source`    | 来源名称。~~str~~            |
+| **RETURNS** | 组合后的转写。~~Transcript~~ |
+
+没有对应来源时文本为空；`source` 为空白字符串时抛出 `ValueError`。
+
+## Timeline.remove_predictions {id="timeline-remove-predictions",tag="method"}
+
+删除指定来源的全部预测事件，并返回删除的事件条数。
+
+| Name        | Description             |
+| ----------- | ----------------------- |
+| `source`    | 要删除的来源。~~str~~   |
+| **RETURNS** | 删除的事件数量。~~int~~ |
+
+## Timeline.relabel_prediction_source {id="timeline-relabel-prediction-source",tag="method"}
+
+批量把预测来源从 `from_source` 改成 `to_source`。若改名后同一来源里的事件会重叠，
+操作报错且不会修改任何事件。
+
+> #### Example
+>
+> ```python
+> from osc_data.audio import AudioSource
+> from osc_data.annotation import Speech, Transcription
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+> timeline = AudioSource.from_url(URL).load().timeline("mono")
+> timeline.annotate(
+>     0,
+>     timeline.duration_ms,
+>     Speech(transcription=Transcription("甚至出现交易几乎停滞的情况")),
+>     is_reference=False,
+>     source="whisper-raw",
+> )
+>
+> changed = timeline.relabel_prediction_source("whisper-raw", "whisper-large-v2")
+> print(changed)
+> ```
+
+| Name          | Description             |
+| ------------- | ----------------------- |
+| `from_source` | 原来源名称。~~str~~     |
+| `to_source`   | 新来源名称。~~str~~     |
+| **RETURNS**   | 修改的事件数量。~~int~~ |
+
+## AudioEvent {id="audio-event",tag="class"}
+
+音频事件基类。音乐、噪声、静音以及其他非语音事件都用它；语音使用派生类
+[`Speech`](#speech)，事件名固定为 `"speech"`。直接构造时事件名不能是 `"speech"`。
+`Annotation` 是 `AudioEvent` 的类型别名，两者可互换。
+
+> #### Example
+>
+> ```python
+> from osc_data.annotation import AudioEvent
+>
+> event = AudioEvent("music", confidence=0.98)
+> print(event.name, event.confidence)
+> ```
+
+| Name           | Description                                              |
+| -------------- | -------------------------------------------------------- |
+| `name`         | 事件名，例如 `"music"`、`"noise"`、`"silence"`。~~str~~ |
+| _keyword-only_ |                                                          |
+| `confidence`   | 可选检测置信度。~~Optional[float]~~                      |
+
+属性只读。不同 `name` 的事件允许重叠；相同 `name` 在同一 reference 集合或同一
+prediction source 中不得重叠。
+
+## AudioEvent properties {id="audio-event-properties",tag="properties"}
+
+| Name         | Description                                             |
+| ------------ | ------------------------------------------------------- |
+| `id`         | 写入 timeline 时生成的事件 ID。~~str~~                  |
+| `name`       | 事件名。~~str~~                                         |
+| `start_ms`   | 起始时间。~~int~~                                       |
+| `end_ms`     | 结束时间。~~int~~                                       |
+| `source`     | Prediction 来源；reference 为 `None`。~~Optional[str]~~ |
+| `confidence` | 可选检测置信度。~~Optional[float]~~                     |
+
+## AudioEvent.annotation {id="audio-event-annotation",tag="property"}
+
+事件自身就是标注内容，不再有独立的 `annotation` 包裹字段：基类通过 `name` 表达事件
+类别，[`Speech`](#speech) 通过 `language`、`speaker` 和 `transcription` 表达语音内容。
+需要读取某个声道的音频时，使用 `timeline.as_waveform()`；事件本身不提供
+`as_waveform()` 或 `display()`。
+
+> #### Example
+>
+> ```python
+> from osc_data.annotation import AudioEvent, Speech, Speaker, Transcription
+>
+> music = AudioEvent("music")
+> speech = Speech(
+>     language="zh",
+>     speaker=Speaker("agent"),
+>     transcription=Transcription("甚至出现交易几乎停滞的情况"),
+> )
+> print(music.name, speech.transcription.text)
+> ```
+
+| Name        | Description                            |
+| ----------- | -------------------------------------- |
+| **RETURNS** | 事件自身承载的标注内容。~~AudioEvent~~ |
+
+## Speech {id="speech",tag="class"}
+
+从 [`AudioEvent`](#audio-event) 派生的语音事件，事件名固定为 `"speech"`。语种、
+说话人和转写都可以缺，因此只有活动区间的 VAD 结果也是一条合法语音。一段语音最多挂
+一个 [`Speaker`](#speaker)；两人同时说话时写成两段重叠的语音。
+
+> #### Example
+>
+> ```python
+> from osc_data.annotation import Sentence, Speech, Speaker, Token, Transcription
+>
+> speech = Speech(
+>     language="zh",
+>     speaker=Speaker("agent", gender="female"),
+>     transcription=Transcription(
+>         "甚至出现交易几乎停滞的情况",
+>         sentences=[
+>             Sentence(
+>                 "甚至出现交易几乎停滞的情况",
+>                 0,
+>                 3_000,
+>                 tokens=[Token("甚至出现", start_ms=0, end_ms=1_000)],
+>             )
+>         ],
+>     ),
+>     confidence=0.97,
+> )
+> print(speech.name, speech.language, speech.speaker.name)
+> ```
+
+| Name            | Description                             |
+| --------------- | --------------------------------------- |
+| `language`      | 可选 BCP-47 语种标签。~~Optional[str]~~ |
+| `speaker`       | 可选说话人。~~Optional[Speaker]~~       |
+| `transcription` | 可选转写。~~Optional[Transcription]~~   |
+| `confidence`    | 可选活动检测置信度。~~Optional[float]~~ |
+
+`Speech` 继承 [`AudioEvent`](#audio-event) 的 `id`、`name`、`start_ms`、`end_ms`、
+`source` 和 `confidence`，并额外提供 `language`、`speaker` 和 `transcription`。
+句子时间必须落在语音范围内，token 时间必须落在句子范围内。
+
+## Token {id="token",tag="class"}
+
+转写中的细粒度文本单元。
+
+`Token`、[`Transcription`](#transcription) 和 [`Speaker`](#speaker) 统一从
+`osc_data.annotation` 模块导入。
+
+> #### Example
+>
+> ```python
+> from osc_data.annotation import Token
+>
+> token = Token(
+>     "甚至出现",
+>     start_ms=0,
+>     end_ms=500,
+>     confidence=0.95,
+> )
+> print(token.text, token.start_ms, token.end_ms)
+> ```
+
+| Name           | Description                              |
+| -------------- | ---------------------------------------- |
+| `text`         | Token 文本。~~str~~                      |
+| _keyword-only_ |                                          |
+| `start_ms`     | 可选起始时间。~~Optional[int]~~          |
+| `end_ms`       | 可选结束时间。~~Optional[int]~~          |
+| `confidence`   | 可选 token 级置信度。~~Optional[float]~~ |
+
+`start_ms` 和 `end_ms` 必须同时提供或同时省略，属性只读。
+
+## Transcription {id="transcription",tag="class"}
+
+一段语音里的转写。全文 `text` 是最小内容，句级 [`Sentence`](#sentence) 和句内
+[`Token`](#token) 都可以空着。评测和 transcript 组合使用全文，不从句子再拼一次。
+语种不在这里，而挂在 [`Speech`](#speech) 上。
+
+> #### Example
+>
+> ```python
+> from osc_data.annotation import Sentence, Token, Transcription
+>
+> transcription = Transcription(
+>     "甚至出现交易几乎停滞的情况",
+>     sentences=[
+>         Sentence(
+>             "甚至出现交易几乎停滞的情况",
+>             0,
+>             3_000,
+>             tokens=[Token("甚至出现", start_ms=0, end_ms=1_000)],
+>         )
+>     ],
+>     confidence=0.93,
+> )
+> print(transcription.text, transcription.confidence)
+> ```
+
+| Name           | Description                                            |
+| -------------- | ------------------------------------------------------ |
+| `text`         | 整段转写文本。~~str~~                                  |
+| _keyword-only_ |                                                        |
+| `sentences`    | Sentence 列表，默认为空。~~Optional[List[Sentence]]~~  |
+| `confidence`   | 可选 transcription 级置信度。~~Optional[float]~~       |
+
+添加到 [`Timeline`](#timeline) 时，句子必须落在所属 [`Speech`](#speech) 范围内且互不
+重叠，带时间范围的 token 必须完全位于所属 `Sentence` 范围内。
+
+## Sentence {id="sentence",tag="class"}
+
+一句话转写。时间是时间轴上的绝对毫秒，必须落在所属 [`Speech`](#speech) 范围内。
+
+> #### Example
+>
+> ```python
+> from osc_data.annotation import Sentence, Token
+>
+> sentence = Sentence(
+>     "甚至出现交易几乎停滞的情况",
+>     0,
+>     3_000,
+>     tokens=[Token("甚至出现", start_ms=0, end_ms=1_000)],
+> )
+> print(sentence.text, sentence.start_ms, sentence.end_ms)
+> ```
+
+| Name           | Description                                          |
+| -------------- | ---------------------------------------------------- |
+| `text`         | 整句文本；可以为空。~~str~~                          |
+| `start_ms`     | 起始时间。~~int~~                                    |
+| `end_ms`       | 结束时间，必须晚于 `start_ms`。~~int~~               |
+| _keyword-only_ |                                                      |
+| `tokens`       | 可选 Token 列表，默认为空。~~Optional[List[Token]]~~ |
+
+句子之间不得重叠，token 必须落在句子范围内。
+
+## Speaker {id="speaker",tag="class"}
+
+一段语音上的说话人。一段 [`Speech`](#speech) 最多挂一个说话人。转写不在这里，而挂在
+所属 [`Speech`](#speech) 上。
+
+> #### Example
+>
+> ```python
+> from osc_data.annotation import Speaker
+>
+> speaker = Speaker("agent", gender="female")
+> print(speaker.name, speaker.gender)
+> ```
+
+| Name           | Description                                                        |
+| -------------- | ------------------------------------------------------------------ |
+| `name`         | 说话人名称或业务标识；空白字符串无效。~~str~~                      |
+| _keyword-only_ |                                                                    |
+| `gender`       | 可选性别，取 `"male"`、`"female"` 或 `"unknown"`。~~Optional[str]~~ |
+
+`Speaker` 属性只读。两人同时说话时写成两段各自的 [`Speech`](#speech)，而不是给一段
+语音挂多个说话人。
+
+## Transcript {id="transcript",tag="class"}
+
+由 [`Timeline.reference_transcript`](#timeline-reference-transcript) 或
+[`Timeline.prediction_transcript()`](#timeline-prediction-transcript) 组合得到的转写视图。
+
+| Name       | Description                         |
+| ---------- | ----------------------------------- |
+| `text`     | 按时间顺序组合的文本。~~str~~       |
+| `language` | 首个可用语言标签。~~Optional[str]~~ |
+
+## AudioDataset {id="audio-dataset",tag="class"}
+
+带名称、版本和许可证的数据集对象，使用最多三个独立的 [`AudioDB`](#audio-db)
+作为 train、val、test 的持久化与查询后端。
+
+## AudioDataset constructor {id="audio-dataset-constructor",tag="constructor"}
+
+使用零到三个已有 AudioDB 创建本地数据集。低层构造不推断仓库身份，`name`、
+`version`、`license` 返回空字符串；未提供的切分返回 `None`。
+
+> #### Example
+>
+> ```python
+> from pathlib import Path
+> from tempfile import TemporaryDirectory
+>
+> from osc_data.audio_db import AudioDB, AudioDataset
+>
+> with TemporaryDirectory() as directory:
+>     train = AudioDB.create(str(Path(directory) / "train.db"))
+>     test = AudioDB.create(str(Path(directory) / "test.db"))
+>     dataset = AudioDataset(train=train, test=test)
+>     print(len(dataset.train), dataset.val, len(dataset.test))
+> ```
+
+| Name        | Description                         |
+| ----------- | ----------------------------------- |
+| `train`     | 可选训练集后端。~~Optional[AudioDB]~~ |
+| `val`       | 可选验证集后端。~~Optional[AudioDB]~~ |
+| `test`      | 可选测试集后端。~~Optional[AudioDB]~~ |
+| **RETURNS** | 数据集对象。~~AudioDataset~~        |
+
+## AudioDataset.from_modelscope {id="audio-dataset-from-modelscope",tag="class method"}
+
+通过 Rust `modelhub` crate 下载并缓存完整 ModelScope 数据集仓库，再将快照中
+存在的 `train.db`、`val.db`、`test.db` 以只读 AudioDB 打开。缺失切分返回
+`None`。
+
+> #### Python Example
+>
+> ```python
+> from osc_data.audio_db import AudioDataset
+>
+> dataset = AudioDataset.from_modelscope(
+>     "di-osc/aishell-1",
+>     revision="v1.0.0",
+> )
+> print(dataset.name, dataset.version, dataset.license)
+> print(dataset.train, dataset.val, dataset.test)
+> ```
+
+> #### Rust Example
+>
+> ```rust
+> let dataset = AudioDataset::from_modelscope(
+>     "di-osc/aishell-1",
+>     Some("v1.0.0"),
+>     None,
+> )?;
+> println!("{} {} {}", dataset.name(), dataset.version(), dataset.license());
+> println!("{:?}", dataset.test_database_path());
+> ```
+
+| Name            | Description                                             |
+| --------------- | ------------------------------------------------------- |
+| `repo_id`       | ModelScope 数据集仓库 ID。~~str~~                       |
+| _keyword-only_  |                                                         |
+| `revision`      | 仓库 revision；省略时为 `master`。~~Optional[str]~~     |
+| `cache_dir`     | 可选 ModelScope 缓存根目录。~~Optional[str]~~           |
+| **RETURNS**     | 只读数据集对象。~~AudioDataset~~                        |
+
+`name` 等于 `repo_id`，`version` 等于实际 revision，`license` 从同一 revision
+的可选 `README.md` YAML front matter 读取。整仓下载失败或已有切分的数据库格式
+无效时抛出 `AsrDataError`；repo_id、revision 或 license front matter 无效时抛出
+`ValueError`。缓存布局见[数据库指南](/asr/database#audio-dataset)。
+
+## AudioDataset properties and protocol {id="audio-dataset-protocol",tag="properties"}
+
+| API       | Description                                                   |
+| --------- | ------------------------------------------------------------- |
+| `name`    | ModelScope repo_id；本地低层构造时为空。~~str~~               |
+| `version` | ModelScope revision；本地低层构造时为空。~~str~~              |
+| `license` | README front matter 的 license；缺失或本地低层构造时为空。~~str~~ |
+| `train`   | 训练集 AudioDB，文件缺失时为 None。~~Optional[AudioDB]~~       |
+| `val`     | 验证集 AudioDB，文件缺失时为 None。~~Optional[AudioDB]~~       |
+| `test`    | 测试集 AudioDB，文件缺失时为 None。~~Optional[AudioDB]~~       |
+
+切分存在时，索引、包含判断、长度、迭代、查询和评测均在对应 AudioDB 上调用，例如
+`dataset.train[audio_id]` 和 `dataset.test.eval_transcription("qwen-asr")`。访问前应先
+判断可选切分是否为 `None`。
+
+## AudioDB {id="audio-db",tag="class"}
+
+将 [`Audio`](#audio) 保存到带 application ID 和 schema version 的 SQLite
+数据库。
+
+## AudioDB.create {id="audio-db-create",tag="class method"}
+
+创建新数据库。目标文件已经存在时抛出 `FileExistsError`。
+
+> #### Example
+>
+> ```python
+> from pathlib import Path
+> from tempfile import TemporaryDirectory
+>
+> from osc_data.audio_db import AudioDB
+>
+> with TemporaryDirectory() as directory:
+>     path = Path(directory) / "dataset.db"
+>     db = AudioDB.create(str(path))
+>     opened = AudioDB.open(str(path))
+>     print(len(db), len(opened))
+> ```
+
+| Name        | Description                  |
+| ----------- | ---------------------------- |
+| `path`      | 新数据库文件路径。~~str~~    |
+| **RETURNS** | 新数据库连接。~~AudioDB~~    |
+
+## AudioDB.open {id="audio-db-open",tag="class method"}
+
+打开已有数据库并校验 application ID 与 schema version。文件不存在时抛出
+`FileNotFoundError`。
+
+| Name        | Description                            |
+| ----------- | -------------------------------------- |
+| `path`      | 已有数据库文件路径。~~str~~            |
+| `read_only` | 是否只读打开，默认为 `False`。~~bool~~ |
+| **RETURNS** | 数据库连接。~~AudioDB~~                |
+
+## AudioDB.from_modelscope {id="audio-db-from-modelscope",tag="class method"}
+
+下载 ModelScope 数据集仓库中的一个数据库文件，并以只读方式打开。只请求这一个文件；
+缓存里已有该文件时直接打开，不再访问网络。`file_path` 是仓库内相对路径，例如
+`train.db`。`revision` 省略时为 `master`。`cache_dir` 是 modelhub 缓存根目录，省略时
+使用 `MODELHUB_CACHE` 或 `~/.cache/modelhub`。
+
+> #### Python Example
+>
+> ```python
+> from osc_data.audio_db import AudioDB
+>
+> db = AudioDB.from_modelscope("di-osc/aishell-1", "train.db")
+> print(db.path, db.read_only)
+> ```
+>
+> #### Rust Example
+>
+> ```rust
+> use osc_data::audio_db::AudioDb;
+>
+> let db = AudioDb::from_modelscope("di-osc/aishell-1", "train.db", None, None)?;
+> ```
+
+| Name            | Description                                         |
+| --------------- | --------------------------------------------------- |
+| `repo_id`       | ModelScope 数据集仓库 ID。~~str~~                   |
+| `file_path`     | 仓库内数据库路径。~~str~~                           |
+| _keyword-only_  |                                                     |
+| `revision`      | 仓库 revision；省略时为 `master`。~~Optional[str]~~ |
+| `cache_dir`     | 可选 modelhub 缓存根目录。~~Optional[str]~~         |
+| **RETURNS**     | 只读 AudioDB。~~AudioDB~~                           |
+
+空的 `repo_id`、`file_path` 或 `revision` 抛出 `ValueError`。下载失败或文件不是受支持的
+AudioDB 时抛出 `AsrDataError`。
+
+不支持 `AudioDB(path)` 直接构造，调用方必须明确选择 `create()` 或 `open()`。
+
+## AudioDB.insert {id="audio-db-insert",tag="method"}
+
+插入新记录；ID 重复时抛出 `AsrDataError`。
+
+| Name        | Description                |
+| ----------- | -------------------------- |
+| `audio`     | 要插入的记录。~~Audio~~ |
+| **RETURNS** | 无返回值。~~None~~         |
+
+## AudioDB.query {id="audio-db-query",tag="method"}
+
+按 ID 游标、时长、数据库自动维护的创建/修改时间和元数据筛选记录。
+
+> #### Example
+>
+> ```python
+> from datetime import datetime, timedelta, timezone
+> from pathlib import Path
+> from tempfile import TemporaryDirectory
+>
+> from osc_data.audio_db import AudioDB
+> from osc_data.audio import Audio, AudioSource
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+>
+> with TemporaryDirectory() as directory:
+>     path = Path(directory) / "dataset.db"
+>     db = AudioDB.create(str(path))
+>     doc = AudioSource.from_url(URL).load(id="call-001")
+>     doc.metadata["split"] = "train"
+>     db.insert(doc)
+>
+>     now = datetime.now(timezone.utc)
+>     page = db.query(
+>         limit=100,
+>         created_from=now - timedelta(days=7),
+>         updated_from=now - timedelta(hours=24),
+>         metadata={"split": "train"},
+>     )
+>     print([item.id for item in page])
+> ```
+
+| Name              | Description                                          |
+| ----------------- | ---------------------------------------------------- |
+| `limit`           | 最大返回数，默认为 `100`，上限 `10_000`。~~int~~     |
+| _keyword-only_    |                                                      |
+| `after`           | 上一页最后一条 audio ID。~~Optional[str]~~           |
+| `min_duration_ms` | 可选最短时长。~~Optional[int]~~                      |
+| `max_duration_ms` | 可选最长时长。~~Optional[int]~~                      |
+| `created_from`    | 创建时间下界，包含。~~Optional[datetime]~~           |
+| `created_until`   | 创建时间上界，不包含。~~Optional[datetime]~~         |
+| `updated_from`    | 修改时间下界，包含。~~Optional[datetime]~~           |
+| `updated_until`   | 修改时间上界，不包含。~~Optional[datetime]~~         |
+| `metadata`        | 精确匹配的 JSON 元数据。~~Optional[Dict[str, Any]]~~ |
+| **RETURNS**       | 按 audio ID 排序的记录。~~List[Audio]~~           |
+
+时间参数必须是带时区的 `datetime`，并使用 `from <= timestamp < until` 半开区间。
+创建和修改时间由 `AudioDB` 自动维护，不会出现在返回的 `Audio` 中。
+
+## AudioDB.eval_transcription {id="audio-db-eval-transcription",tag="method"}
+
+只评测转写，并直接返回以 prediction source 为键的
+`DatasetTranscriptionEvaluation` 字典。它接受全部中文标准化选项：
+
+> #### Example
+>
+> ```python
+> results = db.eval_transcription(
+>     "qwen-asr",
+>     metadata={"split": "test"},
+> )
+> print(results["qwen-asr"].cer)
+> ```
+
+五个中文清理选项默认均为 `True`；`normalize=False` 时不执行任何中文标准化。
+未传 `source` 时自动发现全部转写 prediction source；查询筛选参数与
+`AudioDB.query()` 相同。
+
+## AudioDB.eval_activity {id="audio-db-eval-activity",tag="method"}
+
+只评测音频事件（语音与非语音），并直接返回以 prediction source 为键的
+`DatasetActivityEvaluation` 字典：
+
+```python
+activity = db.eval_activity("silero-vad", metadata={"split": "test"})
+print(activity["silero-vad"].f1)
+```
+
+## AudioDB.eval_speaker {id="audio-db-eval-speaker",tag="method"}
+
+使用标签无关的最佳映射评测 Speaker，并直接返回以 prediction source 为键的
+[`DatasetSpeakerEvaluation`](#dataset-speaker-evaluation) 字典：
+
+```python
+speaker = db.eval_speaker("diarizer", metadata={"split": "test"})
+print(speaker["diarizer"].der)
+```
+
+DER 不使用 collar。重叠说话按 speaker-time 计数；每条 timeline 独立求最佳映射，
+再在数据库级累计漏检、误检和说话人混淆时长。
+
+## AudioDB.update {id="audio-db-update",tag="method"}
+
+更新已有记录；仅在内容发生变化时写入并刷新内部修改时间。
+
+| Name        | Description                |
+| ----------- | -------------------------- |
+| `audio`     | 新的完整记录。~~Audio~~ |
+| **RETURNS** | 是否发生更新。~~bool~~     |
+
+## AudioDB.update_many {id="audio-db-update-many",tag="method"}
+
+在一个事务中批量更新记录。
+
+| Name        | Description                      |
+| ----------- | -------------------------------- |
+| `audios`    | 要更新的记录。~~List[Audio]~~ |
+| **RETURNS** | 发生更新的记录数。~~int~~        |
+
+## AudioDB.delete {id="audio-db-delete",tag="method"}
+
+按 audio ID 删除记录。
+
+| Name        | Description                  |
+| ----------- | ---------------------------- |
+| `audio_id`  | 要删除的记录 ID。~~str~~     |
+| **RETURNS** | 是否存在并成功删除。~~bool~~ |
+
+## AudioDB mapping protocol {id="audio-db-protocol",tag="methods"}
+
+数据库支持 Python 映射式访问。
+
+> #### Example
+>
+> ```python
+> from pathlib import Path
+> from tempfile import TemporaryDirectory
+>
+> from osc_data.audio_db import AudioDB
+> from osc_data.audio import Audio, AudioSource
+>
+> URL = "https://deepasset.oss-cn-beijing.aliyuncs.com/example.wav"
+>
+> with TemporaryDirectory() as directory:
+>     path = Path(directory) / "dataset.db"
+>     db = AudioDB.create(str(path))
+>     db.insert(AudioSource.from_url(URL).load(id="call-001"))
+>
+>     loaded = db["call-001"]
+>     print(loaded.id, "call-001" in db, len(db))
+>     print([doc.id for doc in db])
+> ```
+
+| API              | Description                            |
+| ---------------- | -------------------------------------- |
+| `db[audio_id]`   | 按 ID 获取记录。~~Audio~~           |
+| `audio_id in db` | 检查 ID 是否存在。~~bool~~             |
+| `len(db)`        | 数据库记录数。~~int~~                  |
+| `iter(db)`       | 懒加载全部记录。~~Iterator[Audio]~~ |
+
+## AudioDB metadata {id="audio-db-metadata",tag="methods"}
+
+维护数据库级 JSON 元数据。
+
+| API                        | Description                          |
+| -------------------------- | ------------------------------------ |
+| `metadata`                 | 全部数据库元数据。~~Dict[str, Any]~~ |
+| `set_metadata(key, value)` | 设置值。~~None~~                     |
+| `metadata_value(key)`      | 读取值。~~Optional[Any]~~            |
+| `delete_metadata(key)`     | 删除值并返回是否存在。~~bool~~       |
+
+## AsrDataError {id="osc-data-error",tag="exception"}
+
+`osc-data` 数据校验、音频处理和数据库操作使用的公共异常类型。
+
+> #### Python Example
+>
+> ```python
+> from osc_data.audio import AsrDataError, AudioSource
+>
+> try:
+>     AudioSource.from_bytes(b"not audio").load()
+> except AsrDataError as error:
+>     print(error)
+> ```
+
+> #### Rust Example
+>
+> ```rust
+> use osc_data::audio::AudioSource;
+>
+> let result = AudioSource::from_encoded_bytes(b"not audio".to_vec()).load();
+> if let Err(error) = result {
+>     eprintln!("{error}");
+> }
+> ```
+
+按 ID 读取不存在的数据库记录时使用 Python 标准 `KeyError`。
+
+## normalize_zh {id="normalize-zh",tag="function"}
+
+使用内嵌的中文 TN 规则，把书写形式转换为适合 ASR 比较的口语形式。FST 资源随
+`osc-data` 一起提供，不需要调用外部服务。
+
+> #### Example
+>
+> ```python
+> from osc_data.speech_metrics import normalize_zh
+>
+> text = normalize_zh("2024年")
+> print(text)  # 二零二四年
+> ```
+
+| Name                    | Description                                      |
+| ----------------------- | ------------------------------------------------ |
+| `text`                  | 需要归一化的中文文本。~~str~~                    |
+| `traditional_to_simple` | 是否繁转简，默认为 `True`。~~bool~~              |
+| `full_to_half`          | 是否全角转半角，默认为 `True`。~~bool~~          |
+| `remove_erhua`          | 是否去除儿化音“儿”，默认为 `True`。~~bool~~      |
+| `remove_interjections`  | 是否去除语气词，默认为 `True`。~~bool~~          |
+| `remove_puncts`         | 是否去除标点，默认为 `True`。~~bool~~            |
+| **RETURNS**             | 归一化后的文本。~~str~~                          |
+
+处理失败时抛出 [`AsrDataError`](#osc-data-error)。

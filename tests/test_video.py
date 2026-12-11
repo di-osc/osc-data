@@ -20,9 +20,10 @@ class TestVideoLoad:
     def test_load_local_video(self):
         """Test loading local video file."""
         video_path = ASSETS_DIR / "example.mp4"
-        video = Video(uri=str(video_path)).load()
+        video = Video(uri=video_path).load()
 
-        assert video.data is not None
+        assert video.uri == video_path
+        assert type(video.data) is np.ndarray
         assert video.fps is not None
         assert video.duration is not None
         assert video.data.shape[0] > 0  # At least one frame
@@ -226,6 +227,28 @@ class TestVideoResize:
         assert resized.width == 256
         assert resized.height == 256
 
+    def test_resize_noncontiguous_frames_to_different_aspect_ratio(self, tmp_path):
+        frames = np.empty((2, 8, 12, 3), dtype=np.uint8)
+        frames[0] = (240, 10, 0)
+        frames[1] = (0, 20, 230)
+        source = tmp_path / "video.mp4"
+        video = Video(uri=source, data=frames[:, :, ::-1], fps=10)
+
+        resized = video.resize(5, 9)
+
+        assert resized.uri == source
+        assert resized.fps == 10
+        assert type(resized.data) is np.ndarray
+        assert resized.data.shape == (2, 9, 5, 3)
+        for before, after in zip(frames, resized.data):
+            np.testing.assert_array_equal(after, np.broadcast_to(before[0, 0], after.shape))
+
+    @pytest.mark.parametrize("width,height", [(0, 8), (8, -1)])
+    def test_resize_rejects_nonpositive_size(self, width, height):
+        video = Video(data=np.zeros((1, 8, 8, 3), dtype=np.uint8))
+        with pytest.raises(ValueError, match="Resize dimensions must be positive"):
+            video.resize(width, height)
+
     def test_resize_without_data_raises(self):
         """Test that resizing without data raises ValueError."""
         video = Video()
@@ -318,6 +341,26 @@ class TestVideoAudioDuration:
             with av.open(str(output_path)) as container:
                 audio_streams = [s for s in container.streams if s.type == "audio"]
                 assert len(audio_streams) >= 1
+
+    @pytest.mark.parametrize("use_merge", [False, True])
+    def test_stereo_mux_and_extract_preserve_channel_order(self, tmp_path, use_merge):
+        video = Video(uri=str(ASSETS_DIR / "example.mp4")).load()
+        sample_rate = 24000
+        times = np.arange(sample_rate // 4, dtype=np.float32) / sample_rate
+        left = 0.2 * np.sin(2 * np.pi * 440 * times)
+        audio = Audio(data=np.stack([left, np.zeros_like(left)]), sample_rate=sample_rate)
+        path = str(tmp_path / "stereo.mp4")
+        if use_merge:
+            output = video.merge_audio(audio, path)
+        else:
+            output = Video.combine_video_audio(video, audio, path)
+
+        restored = output.extract_audio()
+        assert type(restored) is Audio
+        assert restored.sample_rate == sample_rate
+        assert restored.data.shape[0] == 2
+        assert np.max(np.abs(restored.data[0])) > 0.1
+        assert np.max(np.abs(restored.data[1])) < 0.01
 
 
 if __name__ == "__main__":

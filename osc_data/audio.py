@@ -1,35 +1,278 @@
-from typing import Union
+import asyncio
 from pathlib import Path
+from weakref import ref
 
 import av
 import numpy as np
-from docarray import BaseDoc
-from docarray.typing import NdArray
-from pydantic import Field, ConfigDict
+from pydantic import Field, PrivateAttr
 
-from ._core import audio as core_audio
+from ._core import (
+    AsrDataError,
+    AudioChunk,
+    AudioFormat,
+    AudioInfo,
+    AudioSource,
+    AudioStream,
+    StreamingResampler,
+    Waveform,
+    _AudioDocument,
+)
+from .annotation import Timeline
+from ._media import MediaModel
+
+__all__ = [
+    "AsrDataError", "Audio", "AudioChunk", "AudioFormat", "AudioInfo",
+    "AudioSource", "AudioStream", "StreamingResampler", "Waveform",
+]
 
 
-class Audio(BaseDoc):
+class Audio(MediaModel):
     """Audio object that represents an audio file.
 
     Args:
-        uri (Union[str, Path]): URL of the audio file or local path.
+        uri (str | Path): URL of the audio file or local path.
         sample_rate (Optional[int], optional): Sample rate of the audio file. Defaults to None.
-        data (Optional[NdArray], optional): Data of the audio file. Defaults to None.
+        data (np.ndarray | None): Data of the audio file. Defaults to None.
     """
 
-    model_config = ConfigDict(
-        arbitrary_types_allowed=True, validate_assignment=True, extra="ignore"
-    )
-    uri: Union[str, Path] | None = Field(
-        None, description="URL of the audio file or local path."
-    )
     sample_rate: int | None = Field(None, description="Sample rate of the audio file.")
-    data: NdArray = Field(None, description="Data of the audio file.")
+    _document: _AudioDocument | None = PrivateAttr(default=None)
+    _loaded_uri: str | None = PrivateAttr(default=None)
+
+    @classmethod
+    def _from_document(cls, document: _AudioDocument) -> "Audio":
+        """Wrap a native document without decoding a lazy database record."""
+        source = document.source
+        uri = source.path or source.url
+        audio = cls(id=document.id, uri=uri, sample_rate=document.info.sample_rate)
+        data = document._loaded_array()
+        if data is not None:
+            audio.data = data
+        audio._document = document
+        audio._loaded_uri = uri
+        return audio
+
+    def _document_for_native(self) -> _AudioDocument:
+        """Return the native document synchronized with the public NumPy data."""
+        if self._document is None and self.data is None:
+            self.load()
+        if self.data is not None:
+            if self.sample_rate is None:
+                raise ValueError("Sample rate is not set")
+            data = np.asarray(self.data, dtype=np.float32)
+            if data.ndim not in (1, 2):
+                raise ValueError("Audio data must be 1D or 2D (channels, samples)")
+            data = np.atleast_2d(data)
+            if self._document is None:
+                self._document = _AudioDocument._from_array(str(self.id), data, self.sample_rate)
+            else:
+                self._document._set_array(data, self.sample_rate)
+        assert self._document is not None
+        if self._document.id != self.id:
+            self._document._set_id(str(self.id))
+        return self._document
+
+    @classmethod
+    def from_source(cls, source: AudioSource | str | Path, *, id: str | None = None) -> "Audio":
+        """Decode a source into an Audio with timelines.
+
+        Args:
+            source: AudioSource, a path, or a URL.
+            id: Optional document ID.
+        Returns:
+            Audio: The decoded document.
+        Examples:
+            >>> Audio.from_source(AudioSource.from_pcm(b"\\0\\0", 8000)).sample_rate
+            8000
+        """
+        return cls._from_document(_AudioDocument(source, id))
+
+    @classmethod
+    async def afrom_source(cls, source: AudioSource | str | Path, *, id: str | None = None) -> "Audio":
+        """Decode a source without blocking the asyncio loop.
+
+        Args:
+            source: AudioSource, a path, or a URL.
+            id: Optional document ID.
+        Returns:
+            Audio: The decoded document.
+        Examples:
+            >>> audio = asyncio.run(Audio.afrom_source(AudioSource.from_pcm(b"\\0\\0", 8000)))
+            >>> audio.sample_rate
+            8000
+        """
+        return await asyncio.to_thread(cls.from_source, source, id=id)
+
+    @classmethod
+    def from_path(cls, path: str | Path, *, id: str | None = None) -> "Audio":
+        """Decode a local file and initialize its timelines.
+
+        Args:
+            path: Local audio file.
+            id: Optional document ID.
+        Returns:
+            The decoded Audio.
+        Example: ``Audio.from_path("speech.wav", id="example")``.
+        """
+        return cls.from_source(AudioSource.from_path(path), id=id)
+
+    @classmethod
+    def from_url(cls, url: str, *, id: str | None = None) -> "Audio":
+        """Decode audio from a URL and initialize its timelines.
+
+        Args:
+            url: HTTP, HTTPS, or file URL.
+            id: Optional document ID.
+        Returns:
+            The decoded Audio.
+        Example: ``Audio.from_url("https://example.com/speech.wav")``.
+        """
+        return cls.from_source(AudioSource.from_url(url), id=id)
+
+    @classmethod
+    def from_bytes(cls, data: bytes, *, id: str | None = None) -> "Audio":
+        """Decode encoded audio bytes and initialize their timelines.
+
+        Args:
+            data: Encoded audio including its container header.
+            id: Optional document ID.
+        Returns:
+            The decoded Audio.
+        Example: ``Audio.from_bytes(Path("speech.wav").read_bytes())``.
+        """
+        return cls.from_source(AudioSource.from_bytes(data), id=id)
+
+    @classmethod
+    def from_base64(cls, data: str, *, id: str | None = None) -> "Audio":
+        """Decode base64 audio and initialize its timelines.
+
+        Args:
+            data: Base64-encoded audio container, optionally a data URL.
+            id: Optional document ID.
+        Returns:
+            The decoded Audio.
+        Example: ``Audio.from_base64(base64.b64encode(Path("speech.wav").read_bytes()).decode())``.
+        """
+        return cls.from_source(AudioSource.from_base64(data), id=id)
+
+    @classmethod
+    def from_pcm(
+        cls, data: bytes, sample_rate: int, channels: int = 1, *, id: str | None = None
+    ) -> "Audio":
+        """Decode interleaved little-endian i16 samples into an Audio.
+
+        Args:
+            data: Raw PCM bytes.
+            sample_rate: Sample rate in Hz.
+            channels: Number of interleaved channels.
+            id: Optional document ID.
+        Returns:
+            Audio: The decoded document.
+        Examples:
+            >>> Audio.from_pcm(b"\\0\\0", 8000).as_waveform().frame_count
+            1
+        """
+        return cls.from_source(AudioSource.from_pcm(data, sample_rate, channels), id=id)
+
+    @classmethod
+    def from_modelscope(
+        cls, repo_id: str, file_path: str, *, revision: str | None = None, id: str | None = None
+    ) -> "Audio":
+        """Download and decode a ModelScope dataset audio file into an Audio.
+
+        Args:
+            repo_id: Dataset repository ID.
+            file_path: File path within the repository.
+            revision: Optional repository revision.
+            id: Optional document ID.
+        Returns:
+            Audio: The decoded document.
+        Example: ``Audio.from_modelscope("org/speech", "train/sample.wav")``.
+        """
+        return cls.from_source(AudioSource.from_modelscope(repo_id, file_path, revision=revision), id=id)
+
+    @property
+    def source(self) -> AudioSource:
+        """The document's reconstructible source."""
+        return self._document_for_native().source
+
+    @property
+    def info(self) -> AudioInfo:
+        """Sample rate, channel count, and frame count of the effective waveform."""
+        return self._document_for_native().info
+
+    @property
+    def metadata(self) -> dict:
+        """Mutable JSON-compatible document metadata."""
+        return self._document_for_native().metadata
+
+    @property
+    def timelines(self) -> dict[str, Timeline]:
+        """Live timeline handles keyed by channel name."""
+        timelines = self._document_for_native().timelines
+        owner = ref(self)
+        for timeline in timelines.values():
+            timeline._bind_owner(owner)
+        return timelines
+
+    def timeline(self, channel: str | int | None = None) -> Timeline | None:
+        """Look up a channel's current timeline.
+
+        Args:
+            channel: Channel name or zero-based index; None selects mono.
+        Returns:
+            A live Timeline, or None if it is absent.
+        Example: ``Audio.from_pcm(b"\\0\\0", 8000).timeline("mono")``.
+        """
+        timeline = self._document_for_native().timeline(channel)
+        if timeline is not None:
+            timeline._bind_owner(ref(self))
+        return timeline
+
+    def ensure_timeline(self, channel: str | int, duration_ms: float | None = None) -> Timeline:
+        """Look up a channel's timeline, creating it when absent.
+
+        Args:
+            channel: Channel name or zero-based index.
+            duration_ms: Optional duration; must match the current audio duration.
+        Returns:
+            The live Timeline.
+        Example: ``Audio.from_pcm(b"\\0\\0", 8000).ensure_timeline("mono")``.
+        """
+        timeline = self._document_for_native().ensure_timeline(channel, duration_ms)
+        timeline._bind_owner(ref(self))
+        return timeline
+
+    def remove_timeline(self, channel: str | int) -> bool:
+        """Remove a channel's timeline and its events.
+
+        Args:
+            channel: Channel name or zero-based index.
+        Returns:
+            True when a timeline existed.
+        Example: ``Audio.from_pcm(b"\\0\\0", 8000).remove_timeline("mono")``.
+        """
+        return self._document_for_native().remove_timeline(channel)
+
+    def as_waveform(self) -> Waveform:
+        """Return the effective waveform, decoding any lazy source.
+
+        Example: ``Audio.from_pcm(b"\\0\\0", 8000).as_waveform()``.
+        """
+        return self._document_for_native().as_waveform()
+
+    def validate(self) -> None:
+        """Raise AsrDataError if the document has invalid annotation or channel data.
+
+        Example: ``Audio.from_pcm(b"\\0\\0", 8000).validate()``.
+        """
+        self._document_for_native().validate()
 
     def load(self, sample_rate: int | None = None, mono: bool | None = None) -> "Audio":
-        """Load the audio file from local path or URL.
+        """Load audio and optionally transform the current waveform.
+
+        Once loaded, the same URI continues to use the current samples,
+        including edits to ``data``. A different URI loads a new source.
 
         Args:
             sample_rate (int | None, optional): Target sample rate for resampling.
@@ -49,13 +292,26 @@ class Audio(BaseDoc):
             16000
         """
         try:
-            if self.uri is None:
+            uri = None if self.uri is None else str(self.uri)
+            if (
+                self._document is not None and uri == self._loaded_uri
+            ) or (uri is None and self.data is not None):
+                self._document_for_native()
+                if sample_rate is not None or mono:
+                    replacement = self._document._load_transformed(sample_rate, mono)
+                    self._document._replace(replacement, True)
+                self.data = self._document._load_array()
+            elif uri is not None:
+                replacement = _AudioDocument._load_uri(str(self.id), uri, sample_rate, mono)
+                if self._document is None:
+                    self._document = replacement
+                else:
+                    self._document._replace(replacement, False)
+                self.data = self._document._loaded_array()
+            else:
                 raise ValueError("Audio URI is not set")
-            data, loaded_sample_rate = core_audio.load_audio(
-                str(self.uri), sample_rate=sample_rate, mono=mono
-            )
-            self.data = data
-            self.sample_rate = loaded_sample_rate
+            self.sample_rate = self._document.info.sample_rate
+            self._loaded_uri = uri
         except Exception as e:
             raise ValueError(f"Failed to load audio from {self.uri}. {e}")
         return self
@@ -86,7 +342,7 @@ class Audio(BaseDoc):
             raise ValueError(
                 f"Audio data must be 1D or 2D (channels, samples), got shape {data.shape}"
             )
-        if data.shape[0] in (1, 2) and data.shape[0] < data.shape[1]:
+        if data.shape[0] in (1, 2):
             ch, _n = data.shape[0], data.shape[1]
             clipped = np.clip(data, -1.0, 1.0)
             planar = (clipped * 32767.0).astype(np.int16)
@@ -169,6 +425,8 @@ class Audio(BaseDoc):
             >>> audio.save("output.mp3")
             >>> audio.save("out.wav", format="WAV")
         """
+        if self.data is None and self._document is not None:
+            self.data = self._document._load_array()
         if self.data is None:
             raise ValueError("Audio data is not set")
         if self.sample_rate is None:
@@ -202,25 +460,52 @@ class Audio(BaseDoc):
 
         return self
 
-    def display(self):
-        """Display the audio file in Jupyter Notebook.
+    def display(self, start_ms: int | None = None, end_ms: int | None = None, autoplay: bool = False):
+        """Build a Jupyter audio player, or display a selected range directly.
 
+        Args:
+            start_ms: Optional start of the playback range.
+            end_ms: Optional end of the playback range.
+            autoplay: Whether to play automatically.
         Returns:
-            IPython.display.Audio: Audio player widget.
-
-        Note:
-            Requires IPython. In non-Jupyter environments, this will fail.
+            The legacy player widget with no arguments; otherwise None.
+        Example:
+            >>> Audio.from_pcm(b"\\0\\0" * 100, 1000).display(end_ms=50)
         """
+        if start_ms is not None or end_ms is not None or autoplay:
+            return self._document_for_native().display(start_ms, end_ms, autoplay)
         from IPython.display import Audio as IPAudio
 
+        data, sample_rate = self.data, self.sample_rate
+        if data is None and self._document is not None:
+            data = self._document._load_array()
         return IPAudio(
-            data=self.data,
-            rate=self.sample_rate,
+            data=data,
+            rate=sample_rate,
         )
+
+    def _repr_html_(self):
+        """Render the waveform and timeline in a notebook when a document is available."""
+        if self._document is None and self.data is None and self.uri is None:
+            return None
+        return self._document_for_native()._repr_html_()
+
+    def __repr__(self):
+        if self._document is not None:
+            return repr(self._document)
+        return super().__repr__()
+
+    def __str__(self):
+        if self._document is not None:
+            return str(self._document)
+        return super().__str__()
 
     @property
     def duration_s(self):
         """Get the duration of the loaded audio in seconds."""
+        if self.data is None and self._document is not None:
+            info = self._document.info
+            return info.frame_count / info.sample_rate
         if self.data is None or self.sample_rate is None:
             raise ValueError("Audio data and sample rate must be set")
         data = np.asarray(self.data)
@@ -236,3 +521,46 @@ class Audio(BaseDoc):
     def duration_ms(self):
         """Get the duration of the audio file in milliseconds."""
         return self.duration_s * 1000
+
+
+async def _source_aload(self, *, id=None):
+    """Decode this source without blocking and return the public Audio.
+
+    Example: ``await AudioSource.from_pcm(b"\\0\\0", 8000).aload(id="sample")``.
+    """
+    return await asyncio.to_thread(self.load, id=id)
+
+
+async def _source_aprobe(self):
+    """Read AudioInfo asynchronously without decoding the samples.
+
+    Example: ``await AudioSource.from_pcm(b"\\0\\0", 8000).aprobe()``.
+    """
+    return await asyncio.to_thread(self.probe)
+
+
+class _AsyncStreamIterator:
+    def __init__(self, stream):
+        self._stream = stream
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        item = await asyncio.to_thread(self._stream._next_async)
+        if item is None:
+            raise StopAsyncIteration
+        return item
+
+    async def aclose(self):
+        await asyncio.to_thread(self._stream.close)
+
+
+def _stream_aiter(self):
+    """Return a nonblocking iterator; do not mix it with synchronous iteration."""
+    return _AsyncStreamIterator(self)
+
+
+AudioSource.aload = _source_aload
+AudioSource.aprobe = _source_aprobe
+AudioStream.__aiter__ = _stream_aiter

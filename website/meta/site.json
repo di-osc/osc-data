@@ -1,0 +1,38 @@
+{
+    "title": "osc-data",
+    "description": "用 Python 和 Rust 处理文本、图像、音频、视频与 ASR 数据。",
+    "slogan": "Python 和 Rust 多模态数据处理",
+    "domain": "di-osc.github.io/osc-data",
+    "company": "di-osc",
+    "companyUrl": "https://github.com/di-osc",
+    "repo": "di-osc/osc-data",
+    "theme": "#09a3d5",
+    "sections": [
+        { "id": "docs", "title": "osc-data", "theme": "blue" },
+        { "id": "asr", "title": "osc-data ASR", "theme": "blue" }
+    ],
+    "navigation": [
+        { "text": "文本", "url": "/docs/text" },
+        { "text": "图像", "url": "/docs/image" },
+        { "text": "音频", "url": "/docs/audio" },
+        { "text": "视频", "url": "/docs/video" },
+        { "text": "ASR", "url": "/asr" }
+    ],
+    "footer": [
+        {
+            "label": "文档",
+            "items": [
+                { "text": "首页", "url": "/" },
+                { "text": "Python API", "url": "/asr/api" },
+                { "text": "Rust API", "url": "/asr/rust" }
+            ]
+        },
+        {
+            "label": "源码",
+            "items": [
+                { "text": "文档源码", "url": "https://github.com/di-osc/osc-data/tree/main/website" },
+                { "text": "osc-data", "url": "https://github.com/di-osc/osc-data" }
+            ]
+        }
+    ]
+}

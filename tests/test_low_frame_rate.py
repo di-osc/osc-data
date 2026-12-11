@@ -1,9 +1,10 @@
 import numpy as np
-import torch
 import time
 
 
 def torch_lfr(x: np.ndarray, lfr_m: int, lfr_n: int):
+    import torch  # Only needed for the optional standalone benchmark.
+
     x = torch.from_numpy(x)
     start = time.perf_counter()
     LFR_inputs = []
@@ -54,13 +55,20 @@ def numpy_lfr(x: np.ndarray, lfr_m: int, lfr_n: int):
 
 
 def lfr(x: np.ndarray, lfr_m: int, lfr_n: int):
-    from osc_data.audio import low_frame_rate
+    from osc_data._core import audio
 
     start = time.perf_counter()
-    y = low_frame_rate(x, lfr_m, lfr_n)
+    y = audio.low_frame_rate(x, lfr_m, lfr_n)
     end = time.perf_counter()
     spent = end - start
     return y, spent
+
+
+def test_low_frame_rate_matches_numpy_reference():
+    data = np.arange(24, dtype=np.float64).reshape(2, 4, 3)
+    expected = np.stack([numpy_lfr(sample, 5, 2)[0] for sample in data])
+    actual, _ = lfr(data, 5, 2)
+    np.testing.assert_allclose(actual, expected)
 
 
 if __name__ == "__main__":

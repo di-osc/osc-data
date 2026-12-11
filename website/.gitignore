@@ -1,0 +1,9 @@
+/node_modules/
+/.next/
+/out/
+/coverage/
+*.tsbuildinfo
+.env*.local
+!/public/assets/
+!/public/assets/*.svg
+!/src/images/icons/*.svg

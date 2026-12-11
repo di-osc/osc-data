@@ -1,3 +1,4 @@
+use image::imageops::FilterType;
 use image::{DynamicImage, ImageBuffer, ImageFormat, Luma, Rgb, Rgba};
 use numpy::{PyArray3, PyArray4, PyReadonlyArray3, PyReadonlyArray4};
 use pyo3::prelude::*;
@@ -442,23 +443,84 @@ fn get_image_info(_py: Python<'_>, data: &[u8]) -> PyResult<(u32, u32, String)> 
 ///     numpy array of shape (N, target_height, target_width, C) uint8
 #[pyfunction]
 fn batch_resize<'py>(
-    _py: Python<'py>,
+    py: Python<'py>,
     data: PyReadonlyArray4<u8>,
     target_height: u32,
     target_width: u32,
 ) -> PyResult<Bound<'py, PyArray4<u8>>> {
+    resize_batch(
+        py,
+        data,
+        target_height,
+        target_width,
+        FilterType::Lanczos3,
+        false,
+    )
+}
+
+/// Resize video frames to exact dimensions using bilinear interpolation.
+///
+/// Args: `data` is a uint8 array (frames, height, width, channels);
+/// `target_height` and `target_width` are positive output dimensions.
+/// Returns: an array of resized frames in original frame order.
+/// Example (Python):
+/// `resize_video_frames(np.zeros((2, 8, 12, 3), dtype=np.uint8), 4, 5).shape`
+/// returns `(2, 4, 5, 3)`.
+#[pyfunction]
+fn resize_video_frames<'py>(
+    py: Python<'py>,
+    data: PyReadonlyArray4<u8>,
+    target_height: u32,
+    target_width: u32,
+) -> PyResult<Bound<'py, PyArray4<u8>>> {
+    resize_batch(
+        py,
+        data,
+        target_height,
+        target_width,
+        FilterType::Triangle,
+        true,
+    )
+}
+
+/// Apply a selected resize filter to a batch, optionally forcing the target aspect ratio.
+///
+/// Args: `py` is the destination interpreter; `data` is the input batch;
+/// `target_height` and `target_width` are output dimensions in pixels; `filter`
+/// selects the interpolation kernel; `exact` requests stretching to the target size.
+/// Returns: the resized NumPy batch, or a Python error for unsupported input.
+/// Example: `resize_batch(py, frames, 24, 32, FilterType::Triangle, true)`
+/// returns frames exactly 24 pixels high and 32 pixels wide.
+fn resize_batch<'py>(
+    py: Python<'py>,
+    data: PyReadonlyArray4<u8>,
+    target_height: u32,
+    target_width: u32,
+    filter: FilterType,
+    exact: bool,
+) -> PyResult<Bound<'py, PyArray4<u8>>> {
+    use pyo3::exceptions::{PyMemoryError, PyValueError};
+
     let arr = data.as_array();
     let shape = arr.shape();
-    if shape.len() != 4 {
-        return Err(PyErr::new::<pyo3::exceptions::PyValueError, _>(
-            "Input array must be 4D (N, H, W, C)",
-        ));
+    if target_height == 0 || target_width == 0 || shape[1] == 0 || shape[2] == 0 {
+        return Err(PyValueError::new_err("Resize dimensions must be positive"));
     }
     let batch_size = shape[0];
     let channels = shape[3];
-    let out_size =
-        (batch_size * target_height as usize * target_width as usize * channels) as usize;
-    let mut output = Vec::with_capacity(out_size);
+    let out_size = [
+        channels,
+        target_height as usize,
+        target_width as usize,
+        batch_size,
+    ]
+    .into_iter()
+    .try_fold(1usize, usize::checked_mul)
+    .ok_or_else(|| PyValueError::new_err("Resized output is too large"))?;
+    let mut output = Vec::new();
+    output
+        .try_reserve_exact(out_size)
+        .map_err(|_| PyMemoryError::new_err("Could not allocate resized output"))?;
 
     for i in 0..batch_size {
         let img_view = arr.slice(ndarray::s![i, .., .., ..]);
@@ -503,11 +565,11 @@ fn batch_resize<'py>(
                 }
             };
 
-        let resized = img.resize(
-            target_width,
-            target_height,
-            image::imageops::FilterType::Lanczos3,
-        );
+        let resized = if exact {
+            img.resize_exact(target_width, target_height, filter)
+        } else {
+            img.resize(target_width, target_height, filter)
+        };
         let raw = match resized {
             DynamicImage::ImageRgb8(img) => img.into_raw(),
             DynamicImage::ImageRgba8(img) => img.into_raw(),
@@ -518,7 +580,7 @@ fn batch_resize<'py>(
     }
 
     let out_array = PyArray4::from_owned_array(
-        _py,
+        py,
         ndarray::Array::from_shape_vec(
             [
                 batch_size,
@@ -609,6 +671,7 @@ pub fn register_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(decode_image, m)?)?;
     m.add_function(wrap_pyfunction!(get_image_info, m)?)?;
     m.add_function(wrap_pyfunction!(batch_resize, m)?)?;
+    m.add_function(wrap_pyfunction!(resize_video_frames, m)?)?;
     m.add_function(wrap_pyfunction!(normalize_image, m)?)?;
     Ok(())
 }

@@ -7,38 +7,30 @@ import tempfile
 
 import av
 import numpy as np
-from docarray import BaseDoc
-from docarray.typing import VideoNdArray, VideoUrl
-from pydantic import Field, ConfigDict
+from pydantic import Field
 import requests
 from wasabi import Printer
 
+from osc_data._core import resize_video_frames
+from osc_data._media import MediaModel
 from osc_data.audio import Audio
 
 # Initialize wasabi printer
 msg = Printer()
 
 
-class Video(BaseDoc):
+class Video(MediaModel):
     """Video object that represents a video file.
 
     Args:
         uri (Union[str, Path]): URL of the video file or local path.
-        data (NdArray): Frames data (N, H, W, 3) uint8 RGB.
+        data (np.ndarray): Frames data (N, H, W, 3) uint8 RGB.
         fps (float): Frames per second.
         duration (float): Duration in seconds.
         has_audio (bool): Whether the video has audio track.
         prompt (str): Prompt text used to generate this video (for AI-generated videos).
     """
 
-    model_config = ConfigDict(
-        arbitrary_types_allowed=True, validate_assignment=True, extra="ignore"
-    )
-
-    uri: VideoUrl | None = Field(
-        None, description="URL of the video file or local path."
-    )
-    data: VideoNdArray = Field(None, description="Frames data (N, H, W, 3) uint8 RGB.")
     key_frames: list[int] | None = Field(None, description="Key frames")
     fps: int | None = Field(None, description="Frames per second")
     duration: float | None = Field(None, description="Duration in seconds")
@@ -77,7 +69,7 @@ class Video(BaseDoc):
                         if frame.key_frame:
                             key_frame_indices.append(i)
 
-                    # 将帧数据组合成VideoNdArray格式 (N, H, W, 3)
+                    # 将帧数据组合成 RGB 数组 (N, H, W, 3)
                     if frames:
                         self.data = np.array(frames, dtype=np.uint8)
                         self.key_frames = key_frame_indices
@@ -92,7 +84,7 @@ class Video(BaseDoc):
         # load remote video
         else:
             try:
-                response = requests.get(self.uri)
+                response = requests.get(str(self.uri))
                 with av.open(BytesIO(response.content)) as container:
                     video_stream = container.streams.video[0]
                     self.fps = round(video_stream.average_rate)
@@ -124,7 +116,7 @@ class Video(BaseDoc):
         self.uri = str(example_path)
         return self.load()
 
-    def split_by_key_frames(self, min_split_duration_s: int = 5) -> list[VideoNdArray]:
+    def split_by_key_frames(self, min_split_duration_s: int = 5) -> list[np.ndarray]:
         """Split the video by key frames."""
         if self.key_frames is None:
             raise ValueError("Key frames are not set")
@@ -298,20 +290,12 @@ class Video(BaseDoc):
         if self.data is None:
             raise ValueError("Video data is not set")
 
-        from PIL import Image as PILImage
-
-        resized_frames = []
-        for frame in self.data:
-            # Convert numpy array to PIL Image
-            pil_img = PILImage.fromarray(frame)
-            # Resize using bilinear interpolation
-            resized = pil_img.resize((width, height), PILImage.Resampling.BILINEAR)
-            # Convert back to numpy array
-            resized_frames.append(np.array(resized))
+        if width <= 0 or height <= 0:
+            raise ValueError("Resize dimensions must be positive")
 
         return Video(
             uri=self.uri,
-            data=np.array(resized_frames, dtype=np.uint8),
+            data=resize_video_frames(self.data, height, width),
             fps=self.fps,
             duration=self.duration,
             has_audio=self.has_audio,
@@ -383,55 +367,55 @@ class Video(BaseDoc):
         Returns:
             np.ndarray: Adjusted audio data.
         """
+        if mode not in ("loop", "silence"):
+            raise ValueError(f"Unknown mode: {mode}. Use 'loop' or 'silence'.")
+        audio_data = np.asarray(audio_data)
+        if audio_data.ndim not in (1, 2) or not audio_data.size:
+            raise ValueError("Audio must contain samples in mono or channel-first layout")
+        if sample_rate is None or sample_rate <= 0:
+            raise ValueError("Sample rate must be positive")
         target_samples = int(target_duration_s * sample_rate)
-
-        # Flatten to 1D for processing
-        original_shape = audio_data.shape
-        is_2d = len(original_shape) > 1 and original_shape[0] <= 2
-
-        if is_2d:
-            # Handle 2D audio (channels, samples)
-            channels = original_shape[0]
-            flat_data = audio_data.reshape(channels, -1)
-            current_samples = flat_data.shape[1]
-        else:
-            # Handle 1D audio
-            flat_data = audio_data.flatten()
-            current_samples = len(flat_data)
-            channels = 1
-
-        if current_samples >= target_samples:
-            # Truncate if audio is longer
+        current_samples = audio_data.shape[-1]
+        if current_samples > target_samples:
             audio_duration = current_samples / sample_rate
             msg.warn(
                 f"Audio is longer than video ({audio_duration:.2f}s > {target_duration_s:.2f}s). "
-                f"Audio will be truncated to match video duration."
+                "Audio will be truncated to match video duration."
             )
-            if is_2d:
-                return flat_data[:, :target_samples].reshape(original_shape)
-            return flat_data[:target_samples]
-
-        # Need to extend audio
+            return audio_data[..., :target_samples]
+        if current_samples == target_samples:
+            return audio_data
         if mode == "loop":
-            # Loop audio to fill duration
             repeats = (target_samples + current_samples - 1) // current_samples
-            if is_2d:
-                extended = np.tile(flat_data, (1, repeats))[:, :target_samples]
-            else:
-                extended = np.tile(flat_data, repeats)[:target_samples]
-        elif mode == "silence":
-            # Pad with silence
-            padding_samples = target_samples - current_samples
-            if is_2d:
-                padding = np.zeros((channels, padding_samples), dtype=flat_data.dtype)
-                extended = np.concatenate([flat_data, padding], axis=1)
-            else:
-                padding = np.zeros(padding_samples, dtype=flat_data.dtype)
-                extended = np.concatenate([flat_data, padding])
-        else:
-            raise ValueError(f"Unknown mode: {mode}. Use 'loop' or 'silence'.")
+            return np.tile(audio_data, repeats)[..., :target_samples]
+        padding = np.zeros((*audio_data.shape[:-1], target_samples - current_samples), dtype=audio_data.dtype)
+        return np.concatenate((audio_data, padding), axis=-1)
 
-        return extended
+    @staticmethod
+    def _audio_frame(audio: Audio, duration: float, mode: str) -> av.AudioFrame:
+        """Build a duration-matched PyAV frame, preserving mono or stereo.
+
+        Args:
+            audio: Loaded Audio with channel-first samples.
+            duration: Target duration in seconds.
+            mode: Loop or silence padding.
+        Returns:
+            A PyAV frame with the rate and channel layout ready for the encoder.
+        Example:
+            >>> frame = Video._audio_frame(Audio(data=np.zeros(80), sample_rate=8000), 0.01, "silence")
+            >>> frame.samples
+            80
+        """
+        data = Video._adjust_audio_duration(audio.data, duration, audio.sample_rate, mode)
+        if data.ndim == 2 and data.shape[0] > 2:
+            data = data.mean(axis=0)
+        peak = np.max(np.abs(data))
+        if peak > 0:
+            data = data / peak * 0.9
+        pcm, format, layout = Audio._float_audio_to_planar(data)
+        frame = av.AudioFrame.from_ndarray(pcm, format=format, layout=layout)
+        frame.sample_rate = audio.sample_rate
+        return frame
 
     def display(self):
         """Display the video in Jupyter Notebook.
@@ -466,6 +450,12 @@ class Video(BaseDoc):
         if self.uri is None:
             raise ValueError("Video URI is not set")
 
+        # Prefer the shared decoder; PyAV covers additional video codecs/containers.
+        try:
+            return Audio(uri=self.uri).load()
+        except ValueError:
+            pass
+
         path = Path(self.uri)
 
         try:
@@ -476,36 +466,20 @@ class Video(BaseDoc):
                 response.raise_for_status()
                 container = av.open(BytesIO(response.content))
 
-            # Check if video has audio stream
-            audio_streams = [s for s in container.streams if s.type == "audio"]
-            if not audio_streams:
-                container.close()
-                raise ValueError("Video has no audio track")
-
-            audio_stream = audio_streams[0]
-
-            # Decode audio frames
-            audio_frames = []
-            sample_rate = audio_stream.sample_rate
-
-            for frame in container.decode(audio=0):
-                # Convert to numpy array
-                audio_frames.append(frame.to_ndarray())
-
-            container.close()
-
-            if not audio_frames:
+            with container:
+                if not container.streams.audio:
+                    raise ValueError("Video has no audio track")
+                sample_rate = container.streams.audio[0].sample_rate
+                converter = av.AudioResampler(format="fltp")
+                frames = [
+                    output.to_ndarray()
+                    for frame in container.decode(audio=0)
+                    for output in converter.resample(frame)
+                ]
+            if not frames:
                 raise ValueError("No audio data found in video")
-
-            # Concatenate audio frames
-            audio_data = np.concatenate(audio_frames, axis=0)
-
-            # Create Audio object
-            audio = Audio()
-            audio.data = audio_data
-            audio.sample_rate = sample_rate
-
-            return audio
+            data = np.concatenate(frames, axis=-1)
+            return Audio(data=data[0] if data.shape[0] == 1 else data, sample_rate=sample_rate)
 
         except ValueError:
             raise  # Re-raise ValueError as is
@@ -554,10 +528,10 @@ class Video(BaseDoc):
             video_stream.height = self.data.shape[1]
             video_stream.pix_fmt = "yuv420p"
 
-            # Add audio stream
-            audio_stream = container.add_stream("aac")
-            audio_stream.sample_rate = audio.sample_rate
-            audio_stream.layout = "stereo"
+            duration = self.duration or len(self.data) / self.fps
+            audio_frame = self._audio_frame(audio, duration, audio_mode)
+            audio_stream = container.add_stream("aac", rate=audio_frame.sample_rate)
+            audio_stream.layout = audio_frame.layout.name
 
             # Encode video frames
             for frame_data in self.data:
@@ -569,30 +543,6 @@ class Video(BaseDoc):
             # Flush video stream
             for packet in video_stream.encode():
                 container.mux(packet)
-
-            # Adjust audio duration to match video
-            video_duration = (
-                self.duration if self.duration else len(self.data) / self.fps
-            )
-            adjusted_audio = self._adjust_audio_duration(
-                audio.data, video_duration, audio.sample_rate, mode=audio_mode
-            )
-
-            # Encode audio frames - simplified mono AAC encoding
-            audio_chunk = adjusted_audio.flatten()
-
-            # Normalize and convert to int16
-            max_val = np.max(np.abs(audio_chunk))
-            if max_val > 0:
-                audio_chunk = audio_chunk / max_val * 0.9
-
-            audio_int16 = (audio_chunk * 32767).astype(np.int16)
-
-            # Create mono audio frame
-            audio_frame = av.AudioFrame.from_ndarray(
-                audio_int16.reshape(1, -1), format="s16", layout="mono"
-            )
-            audio_frame.sample_rate = audio.sample_rate
 
             for packet in audio_stream.encode(audio_frame):
                 container.mux(packet)
@@ -731,10 +681,10 @@ class Video(BaseDoc):
             video_stream.height = video.data.shape[1]
             video_stream.pix_fmt = "yuv420p"
 
-            # Add audio stream
-            audio_stream = container.add_stream(audio_codec)
-            audio_stream.sample_rate = audio.sample_rate
-            audio_stream.layout = "stereo"
+            duration = video.duration or len(video.data) / video.fps
+            audio_frame = Video._audio_frame(audio, duration, audio_mode)
+            audio_stream = container.add_stream(audio_codec, rate=audio_frame.sample_rate)
+            audio_stream.layout = audio_frame.layout.name
 
             # Encode video frames
             for frame_data in video.data:
@@ -746,30 +696,6 @@ class Video(BaseDoc):
             # Flush video stream
             for packet in video_stream.encode():
                 container.mux(packet)
-
-            # Adjust audio duration to match video
-            video_duration = (
-                video.duration if video.duration else len(video.data) / video.fps
-            )
-            adjusted_audio = Video._adjust_audio_duration(
-                audio.data, video_duration, audio.sample_rate, mode=audio_mode
-            )
-
-            # Encode audio frames - simplified mono AAC encoding
-            audio_chunk = adjusted_audio.flatten()
-
-            # Normalize and convert to int16
-            max_val = np.max(np.abs(audio_chunk))
-            if max_val > 0:
-                audio_chunk = audio_chunk / max_val * 0.9
-
-            audio_int16 = (audio_chunk * 32767).astype(np.int16)
-
-            # Create mono audio frame - use s16p (planar) for AAC compatibility
-            audio_frame = av.AudioFrame.from_ndarray(
-                audio_int16.reshape(1, -1), format="s16", layout="mono"
-            )
-            audio_frame.sample_rate = audio.sample_rate
 
             for packet in audio_stream.encode(audio_frame):
                 container.mux(packet)

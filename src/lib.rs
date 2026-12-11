@@ -1,17 +1,19 @@
-mod audio;
-mod image;
-mod reorder;
-mod text;
-mod text_stream;
-use pyo3::prelude::*;
+//! Rust audio, annotation, storage and speech evaluation for osc-data.
 
-/// A Python module implemented in Rust.
-#[pymodule(name = "_core")]
-fn rust_ext<'py>(_py: Python<'py>, m: &Bound<'py, PyModule>) -> PyResult<()> {
-    let _ = audio::register_module(m)?;
-    let _ = image::register_module(m)?;
-    let _ = reorder::register_module(m)?;
-    let _ = text_stream::register_module(m)?;
-    let _ = text::register_module(m)?;
-    Ok(())
-}
+pub mod annotation;
+pub mod audio;
+#[cfg(feature = "db")]
+pub mod audio_db;
+#[cfg(feature = "metrics")]
+pub mod speech_metrics;
+
+#[cfg(feature = "python-bindings")]
+mod bindings;
+#[cfg(feature = "python-bindings")]
+mod image;
+#[cfg(feature = "python-bindings")]
+mod reorder;
+#[cfg(feature = "python-bindings")]
+mod text;
+#[cfg(feature = "python-bindings")]
+mod text_stream;
