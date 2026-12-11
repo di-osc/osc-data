@@ -22,6 +22,18 @@ from osc_data._core import (
 )
 
 
+class _ImageUrl(ImageUrl):
+    @classmethod
+    def extra_extensions(cls) -> list[str]:
+        """Return supported image suffixes even when the host has no MIME entry.
+
+        Example:
+            >>> "webp" in _ImageUrl.extra_extensions()
+            True
+        """
+        return ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tiff", "tif"]
+
+
 class Image(BaseDoc):
     """Image object that represents an image file.
 
@@ -38,7 +50,7 @@ class Image(BaseDoc):
         arbitrary_types_allowed=True, validate_assignment=True, extra="ignore"
     )
 
-    uri: ImageUrl | None = Field(
+    uri: _ImageUrl | None = Field(
         None, description="URL of the image file or local path."
     )
     data: ImageNdArray = Field(None, description="Image data (H, W, C) uint8 RGB/RGBA.")

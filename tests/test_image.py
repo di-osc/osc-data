@@ -1,5 +1,6 @@
 """Tests for the Image class."""
 
+import mimetypes
 from pathlib import Path
 import tempfile
 import numpy as np
@@ -96,8 +97,16 @@ class TestImageSave:
             saved_img = Image(uri=str(tmp_path)).load()
             assert saved_img.color_mode == "RGB"
 
-    def test_save_webp(self):
-        """Test saving image as WebP."""
+    def test_save_webp(self, monkeypatch):
+        """WebP save/load works even when the host MIME registry lacks WebP."""
+        guess_type = mimetypes.guess_type
+        monkeypatch.setattr(
+            mimetypes, "guess_type",
+            lambda path, *args, **kwargs: (
+                (None, None) if str(path).lower().endswith(".webp")
+                else guess_type(path, *args, **kwargs)
+            ),
+        )
         img_path = ASSETS_DIR / "example_rgb.png"
         img = Image(uri=str(img_path)).load()
 
