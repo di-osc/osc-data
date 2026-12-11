@@ -1,0 +1,41 @@
+---
+title: 视频处理
+teaser: 解码帧、按关键帧切分，并提取或替换音轨。
+menu:
+  - ['加载与分段', 'frames']
+  - ['提取和替换音轨', 'audio-track']
+---
+
+## 加载与分段 {id="frames"}
+
+`Video(uri=...).load()` 从本地路径或 URL 解码视频帧。可以读取 `width`、`height`、
+`fps` 和 `duration`（秒）。使用 `split_by_key_frames()` 按关键帧切分。
+
+```python
+from osc_data.video import Video
+
+video = Video(uri="input.mp4").load()
+print(video.width, video.height, video.fps, video.duration)
+segments = video.split_by_key_frames(min_split_duration_s=5)
+print(len(segments))
+```
+
+## 提取和替换音轨 {id="audio-track"}
+
+`extract_audio()` 从视频提取 `osc_data.audio.Audio`。替换音轨时，将目标路径
+传给 `merge_audio()` 以写出保留音轨的完整封装；直接调用 `Video.save()` 只会编码视频帧。
+
+```python
+from osc_data.audio import Audio
+from osc_data.video import Video
+
+video = Video(uri="input.mp4").load()
+if video.has_audio:
+    video.extract_audio().save("original.wav")
+
+music = Audio(uri="music.mp3").load()
+video.merge_audio(music, "with-music.mp4", audio_mode="loop")
+```
+
+当音轨短于视频，`loop` 会循环填充（默认），`silence` 会静音填充；
+当音轨长于视频则会截断。需要不带音轨的文件时，使用 `video.remove_audio("silent.mp4")`。

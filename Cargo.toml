@@ -1,20 +1,75 @@
 [package]
 name = "osc-data"
-version = "0.3.2"
-edition = "2021"
+version = "0.4.0"
+edition = "2024"
+description = "Multimodal data tools and speech audio, annotation, storage, and evaluation"
+license = "MIT"
+repository = "https://github.com/di-osc/osc-data"
+readme = "README.md"
+exclude = ["/website", "/.github"]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 [lib]
 name = "osc_data"
-crate-type = ["cdylib"]
+crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-asr-data = { version = "0.1.1", default-features = false }
-pyo3 = { version = "0.25.0", features = ["extension-module", "multiple-pymethods"] }
-ndarray = { version = "0.16.1", features = ["blas", "rayon"] }
-numpy = "0.25.0"
-regex = "1.11.1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 anyhow = "1"
-image = "0.25.0"
+base64 = "0.22"
+hound = "3.5"
+image = { version = "0.25.0", optional = true }
+modelhub = { version = "0.2.0", optional = true }
+ndarray = { version = "0.17", features = ["rayon"], optional = true }
+numpy = { version = "0.27", optional = true }
+pyo3 = { version = "0.27", features = ["multiple-pymethods"], optional = true }
+pythonize = { version = "0.27", optional = true }
+regex = { version = "1.11.1", optional = true }
+reqwest = { version = "0.13", features = ["blocking", "rustls"], default-features = false }
+rmp-serde = { version = "1", optional = true }
+rubato = "3"
+rusqlite = { version = "0.38", features = ["bundled"], optional = true }
+rustfst = { version = "1", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_bytes = "0.11"
+serde_json = "1"
+symphonia = { version = "0.6", features = ["all-codecs", "all-formats"] }
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+unicode-general-category = { version = "1.1.0", optional = true }
+unicode-width = "0.2.2"
+uuid = { version = "1", features = ["v4"] }
+
+[features]
+default = ["db", "metrics", "dataset"]
+db = ["dep:rusqlite", "dep:rmp-serde"]
+metrics = ["dep:rustfst", "dep:unicode-general-category"]
+modelscope = ["dep:modelhub"]
+dataset = ["db", "modelscope"]
+python-bindings = [
+    "db", "metrics", "dataset", "dep:image", "dep:ndarray", "dep:numpy",
+    "dep:pyo3", "dep:pythonize", "dep:regex",
+]
+
+[[test]]
+name = "asr_data_behaviour"
+required-features = ["db"]
+
+[[test]]
+name = "asr_db_timestamps"
+required-features = ["db"]
+
+[[test]]
+name = "asr_metrics"
+required-features = ["metrics"]
+
+[[test]]
+name = "asr_timeline_evaluation"
+required-features = ["metrics"]
+
+[[test]]
+name = "asr_dataset_evaluation"
+required-features = ["db", "metrics", "dataset"]
+
+[[test]]
+name = "asr_public_api"
+required-features = ["db", "metrics", "dataset"]

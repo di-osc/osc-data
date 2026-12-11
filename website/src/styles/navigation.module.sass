@@ -1,0 +1,140 @@
+@import base
+
+.root
+    position: fixed
+    top: 0
+    left: 0
+    width: 100%
+    height: var(--height-nav)
+    background: var(--color-back)
+    color: var(--color-front)
+    align-items: center
+    display: flex
+    justify-content: space-between
+    flex-flow: row nowrap
+    gap: var(--spacing-sm)
+    padding: 0 2.5rem
+    z-index: 30
+    width: 100%
+    box-shadow: var(--box-shadow)
+
+.title
+    display: flex
+    align-items: center
+    color: var(--color-theme-dark)
+    white-space: nowrap
+    font: 700 2.1rem/1 var(--font-secondary)
+    letter-spacing: -0.035em
+
+.list
+    display: flex
+    flex-flow: row nowrap
+    border-color: inherit
+    justify-content: flex-end
+    align-items: center
+    gap: 2.2rem
+    margin: 0
+
+.item
+    display: inline-flex
+    align-items: center
+    height: 100%
+    text-transform: uppercase
+    font-family: var(--font-secondary)
+    font-size: 1.35rem
+    font-weight: bold
+    color: var(--color-theme-dark)
+
+.menu
+    display: flex
+    flex-flow: row nowrap
+    margin-left: auto
+    min-width: 0
+
+.root > button
+    margin-left: 0.25rem
+
+.is-active
+    color: var(--color-dark)
+    pointer-events: none
+
+.github
+    align-items: center
+    border: 1px solid var(--color-subtle)
+    border-radius: 0.5rem
+    color: var(--color-dark)
+    display: inline-flex
+    flex: 0 0 auto
+    font: 600 1.25rem/1 var(--font-secondary)
+    gap: 0.55rem
+    padding: 0.7rem 1rem
+
+    &:hover
+        background: var(--color-theme-light)
+        color: var(--color-theme-dark)
+
+.dropdown
+    --dropdown-text-color: var(--color-theme-dark)
+    font-family: var(--font-secondary)
+    font-size: 1.6rem
+    font-weight: bold
+    color: var(--color-theme-dark)
+    text-transform: uppercase
+    margin-right: 0.5rem
+    border: 2px solid var(--color-back)
+    border-radius: 2em
+
+    &:focus
+        border: 2px dotted var(--color-theme)
+        outline: none
+
+.has-alert
+    display: inline-flex
+    flex-flow: row nowrap
+    align-items: center
+
+.alert
+    font-size: 1.2rem
+    font-family: var(--font-primary)
+    display: inline-block
+    background: var(--color-yellow-opaque)
+    color: var(--color-dark)
+    border-radius: var(--border-radius)
+    margin-left: var(--spacing-xs)
+    padding: 0.5rem
+    line-height: var(--line-height-xs)
+    text-align: center
+
+@include breakpoint(max, md)
+    .root
+        gap: var(--spacing-xs)
+        padding: 0 var(--spacing-xs)
+
+    .list
+        gap: 1.2rem
+
+    .item
+        font-size: 1.15rem
+
+    .alert
+        display: none
+
+@include breakpoint(max, xs)
+    .list
+        display: none
+
+    .has-alert
+        display: inline
+
+    .github span
+        display: none
+
+    .github
+        padding: 0.75rem
+
+    .title
+        font-size: 1.8rem
+
+@include breakpoint(min, sm)
+    .dropdown
+        display: none

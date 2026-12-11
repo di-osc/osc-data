@@ -1,0 +1,37 @@
+---
+title: 图像处理
+teaser: 加载、缩放、裁剪与转换图像。
+menu:
+  - ['加载与转换', 'transform']
+  - ['字节与批量处理', 'bytes-and-batches']
+---
+
+## 加载与转换 {id="transform"}
+
+`Image(uri=...).load()` 支持本地路径或 URL；加载后可以读取 `width`、`height`、
+`color_mode` 和 `source_format`。`resize(width, height)` 使用 Lanczos3 滤波，
+`crop(x, y, width, height)` 按左上角坐标和区域尺寸裁剪。
+
+```python
+from osc_data.image import Image
+
+image = Image(uri="photo.jpg").load()
+print(image.width, image.height, image.color_mode)
+
+square = image.to_rgb().resize(512, 512).crop(128, 128, 256, 256)
+square.save("thumbnail.png", file_format="png")
+```
+
+## 字节与批量处理 {id="bytes-and-batches"}
+
+`to_bytes(file_format, quality)` 可以将图像编码为字节，`Image.from_bytes(data)`
+从编码后的字节读取图像。多个加载后的实例可用 `Image.batch_resize_images()` 批量缩放。
+
+```python
+from osc_data.image import Image
+
+image = Image(uri="photo.jpg").load().to_rgb()
+restored = Image.from_bytes(image.to_bytes(file_format="jpeg", quality=90))
+[thumb] = Image.batch_resize_images([restored], 256, 256)
+thumb.save("batch-thumbnail.png")
+```

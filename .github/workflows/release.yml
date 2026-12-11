@@ -1,0 +1,350 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: Validate the release tag
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Match both manifests to the tag
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", tag):
+              raise SystemExit(f"Expected a vX.Y.Z release tag, got {tag!r}")
+          version = tag[1:]
+          for name, section in (("Cargo.toml", "package"), ("pyproject.toml", "project")):
+              actual = tomllib.loads(Path(name).read_text(encoding="utf-8"))[section]["version"]
+              if actual != version:
+                  raise SystemExit(f"{name} declares {actual!r}, but {tag} requires {version!r}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"version={version}", file=output)
+          PY
+
+  checks:
+    needs: version
+    uses: ./.github/workflows/CI.yaml
+    with:
+      release: true
+
+  wheels:
+    name: Wheels (${{ matrix.target }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            manylinux: manylinux2014
+          - os: ubuntu-latest
+            target: i686-unknown-linux-gnu
+            manylinux: manylinux2014
+            container: quay.io/pypa/manylinux2014_i686
+            smoke-only: true
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            python-arch: x64
+          - os: windows-latest
+            target: i686-pc-windows-msvc
+            python-arch: x86
+            smoke-only: true
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+          - os: macos-15
+            target: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          architecture: ${{ matrix.python-arch }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux }}
+          container: ${{ matrix.container }}
+          args: --release --locked --out dist --find-interpreter
+          sccache: true
+      - uses: astral-sh/setup-uv@v7
+        if: ${{ !matrix.smoke-only }}
+      - name: Test an installed wheel with pytest
+        if: ${{ !matrix.smoke-only }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          wheels=(dist/*-cp310-cp310-*.whl)
+          if [[ "${#wheels[@]}" -ne 1 ]]; then
+            echo "::error::Expected exactly one CPython 3.10 wheel to test."
+            exit 1
+          fi
+          artifact="$GITHUB_WORKSPACE/${wheels[0]}"
+          cd "$RUNNER_TEMP"
+          uv run --no-project --no-config --no-python-downloads \
+            --python "$(python -c 'import sys; print(sys.executable)')" \
+            --with "$artifact" --with pytest --with 'docarray[proto]' --with ipython \
+            pytest --import-mode=importlib "$GITHUB_WORKSPACE/tests"
+      # Some dependencies do not ship 32-bit wheels. Test the native extension
+      # without resolving those packages, in a matching 32-bit interpreter.
+      - name: Smoke-test the 32-bit Windows wheel
+        if: matrix.target == 'i686-pc-windows-msvc'
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python -m pip install --no-deps --no-index --find-links dist "osc-data==$VERSION"
+          cd "$RUNNER_TEMP"
+          python -c 'import struct; from osc_data import _core; assert struct.calcsize("P") == 4'
+      - name: Smoke-test the 32-bit Linux wheel
+        if: matrix.target == 'i686-unknown-linux-gnu'
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          MANYLINUX_IMAGE: ${{ matrix.container }}
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" "$MANYLINUX_IMAGE" bash -euc '
+            py=/opt/python/cp310-cp310/bin/python
+            "$py" -m pip install --no-deps --no-index --find-links /dist "osc-data==$1"
+            "$py" -c "import struct; from osc_data import _core; assert struct.calcsize(\"P\") == 4"
+          ' _ "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-wheels-${{ matrix.target }}
+          path: dist/*.whl
+          if-no-files-found: error
+          overwrite: true
+
+  sdist:
+    name: Build and test the Python sdist
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - uses: astral-sh/setup-uv@v7
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - name: Build and test the installed sdist
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python - <<'PY'
+          import os
+          import tarfile
+          from pathlib import Path
+
+          name = f"osc_data-{os.environ['VERSION']}"
+          with tarfile.open(f"dist/{name}.tar.gz") as archive:
+              lock = archive.extractfile(f"{name}/Cargo.lock")
+              if lock is None or lock.read() != Path("Cargo.lock").read_bytes():
+                  raise SystemExit("The Python sdist does not contain the tagged Cargo.lock")
+          PY
+          cd "$RUNNER_TEMP"
+          uv run --no-project --no-config --no-python-downloads \
+            --python "$(python -c 'import sys; print(sys.executable)')" \
+            --with "$GITHUB_WORKSPACE/dist/osc_data-$VERSION.tar.gz" \
+            --with pytest --with 'docarray[proto]' --with ipython \
+            pytest --import-mode=importlib "$GITHUB_WORKSPACE/tests"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-sdist
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
+  python-artifacts:
+    name: Validate the Python distributions
+    needs: [version, wheels, sdist]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: python-*
+          path: dist
+          merge-multiple: true
+      - uses: astral-sh/setup-uv@v7
+      - name: Inspect release filenames and package metadata
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+          files = {path.name for path in Path("dist").iterdir()}
+          sdist = f"osc_data-{version}.tar.gz"
+          wheels = files - {sdist}
+          if sdist not in files or not wheels or any(
+              not (name.startswith(f"osc_data-{version}-") and name.endswith(".whl"))
+              for name in wheels
+          ):
+              raise SystemExit(f"Unexpected Python artifacts: {sorted(files)}")
+          platforms = {
+              "Linux x86_64": r"manylinux.*_x86_64",
+              "Linux i686": r"manylinux.*_i686",
+              "Windows x64": r"win_amd64",
+              "Windows x86": r"win32",
+              "macOS Intel": r"macosx_.*_x86_64",
+              "macOS Apple Silicon": r"macosx_.*_arm64",
+          }
+          prefix = f"osc_data-{version}-cp310-cp310-"
+          tested = [name.removeprefix(prefix).removesuffix(".whl") for name in wheels if name.startswith(prefix)]
+          missing = [name for name, pattern in platforms.items() if not any(re.fullmatch(pattern, tag) for tag in tested)]
+          if missing:
+              raise SystemExit(f"Missing tested Python 3.10 wheels: {', '.join(missing)}")
+          PY
+          uvx twine check --strict dist/*
+
+  rust-package:
+    name: Verify and archive the Rust crate
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo package --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-crate
+          path: target/package/osc-data-${{ needs.version.outputs.version }}.crate
+          if-no-files-found: error
+          overwrite: true
+
+  publish-pypi:
+    name: Publish to PyPI
+    needs: [checks, python-artifacts, rust-package]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: python-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          skip-existing: true
+
+  publish-crates:
+    name: Publish to crates.io
+    needs: [version, checks, python-artifacts, rust-package]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check whether crates.io already has this version
+        id: registry
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from urllib.error import HTTPError
+          from urllib.request import urlopen
+
+          version = os.environ["VERSION"]
+          try:
+              with urlopen("https://index.crates.io/os/c-/osc-data", timeout=30) as response:
+                  versions = {json.loads(line)["vers"] for line in response}
+          except HTTPError as error:
+              if error.code != 404:
+                  raise
+              versions = set()  # The first release has no sparse-index entry yet.
+          published = version in versions
+          print(f"osc-data {version} {'is already published' if published else 'is not yet published'}")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"published={str(published).lower()}", file=output)
+          PY
+      - uses: actions/checkout@v4
+        if: steps.registry.outputs.published == 'false'
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.registry.outputs.published == 'false'
+      - uses: actions/download-artifact@v4
+        if: steps.registry.outputs.published == 'false'
+        with:
+          name: rust-crate
+          path: ${{ runner.temp }}/verified-crate
+      - name: Check that Cargo will publish the verified crate
+        if: steps.registry.outputs.published == 'false'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cargo package --locked --no-verify
+          cmp "$RUNNER_TEMP/verified-crate/osc-data-$VERSION.crate" \
+            "target/package/osc-data-$VERSION.crate"
+      - name: Publish the verified crate from the tag
+        if: steps.registry.outputs.published == 'false'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        run: |
+          if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
+            echo "::error::Set the CARGO_REGISTRY_TOKEN Actions secret to a token with crates.io publish access."
+            exit 1
+          fi
+          cargo publish --locked
+
+  deploy-pages:
+    name: Deploy GitHub Pages
+    needs: [checks, python-artifacts, rust-package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@v5
+      - uses: actions/deploy-pages@v4
+        id: deployment
+        with:
+          artifact_name: ${{ needs.checks.outputs.pages-artifact }}

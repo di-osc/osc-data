@@ -2,8 +2,10 @@
 
 多模态数据表示与处理库，提供 Python 友好的 API 和 Rust 实现的高性能核心。
 
-[![Python Version](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
-[![Rust](https://img.shields.io/badge/rust-2021-orange?logo=rust)](https://www.rust-lang.org/)
+[![Python Version](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
+[![Rust](https://img.shields.io/badge/rust-2024-orange?logo=rust)](https://www.rust-lang.org/)
+
+[完整文档](https://di-osc.github.io/osc-data/)
 
 ## 简介
 
@@ -14,6 +16,7 @@
 - **文本处理**：文本正则化（TN）、去 emoji、全角转半角、流式句子分割，支持中英文混合文本
 - **图像处理**：加载、保存、格式转换、缩放、裁剪，支持 PNG/JPEG/WebP/BMP/GIF/TIFF
 - **音频处理**：音频加载、特征提取（分贝计算等）
+- **语音数据与评测**：流式读取和重采样、分声道时间轴、标注、SQLite、ModelScope 数据集，以及转写、活动和说话人评测
 - **视频处理**：视频加载、帧提取、关键帧分割、音频提取与合并、保存；支持 MP4/MOV 等 FFmpeg 可解封装格式
 - **音视频同步**：音频时长自动调整（循环/静音填充）、音频截断警告
 - **高性能**：核心算法使用 Rust + PyO3 实现，Python 端使用 DocArray 类型系统
@@ -22,8 +25,8 @@
 
 ### 环境要求
 
-- Python >= 3.9
-- Rust >= 1.70 (编译时需要，仅源码安装需要)
+- Python >= 3.10
+- 从源码安装需要当前稳定版 Rust；安装预构建 wheel 不需要 Rust。
 
 ### 使用 pip 安装
 
@@ -35,7 +38,7 @@ pip install osc-data --upgrade
 pip install git+https://github.com/di-osc/osc-data.git
 
 # 安装指定版本（示例）
-pip install "osc-data>=0.3.2"
+pip install "osc-data>=0.4.0"
 ```
 
 ### 从源码安装
@@ -186,10 +189,72 @@ audio = Audio(uri="./audio.wav").load()
 print(f"采样率: {audio.sample_rate} Hz, 时长: {audio.duration_s:.2f} s")
 
 # 计算分贝
-from osc_data._core import compute_decibel
+from osc_data._core import audio as core_audio
 
-db = compute_decibel(audio.data, audio.sample_rate)
+db = core_audio.compute_decibel(audio.data, audio.sample_rate)
 ```
+
+### 语音标注、存储与评测
+
+```python
+from tempfile import TemporaryDirectory
+from pathlib import Path
+
+from osc_data.annotation import Speech, Transcription
+from osc_data.audio import Audio, AudioSource
+from osc_data.audio_db import AudioDB
+from osc_data.speech_metrics import evaluate_dataset
+
+source = AudioSource.from_pcm(b"\0\0" * 800, sample_rate=8000)
+audio = Audio.from_source(source, id="demo")
+timeline = audio.timeline("mono")
+timeline.annotate(0, 100, Speech(transcription=Transcription("你好")))
+timeline.annotate(
+    0, 100, Speech(transcription=Transcription("你好")),
+    is_reference=False, source="model",
+)
+
+with TemporaryDirectory() as directory:
+    path = Path(directory) / "speech.db"
+    db = AudioDB.create(path)
+    db.insert(audio)
+    restored = AudioDB.open(path, read_only=True)["demo"]
+    print(evaluate_dataset([restored], transcription="model", normalize=False))
+
+stream = source.stream(chunk_size_ms=20, sample_rate=16000)
+for chunk in stream:
+    print(chunk.as_waveform().frame_count)
+assert stream.to_audio().sample_rate == 16000
+```
+
+从 `asr-data` 迁移时，将原来的 `Audio(source, id=...)` 改为
+`Audio.from_source(source, id=...)`，媒体场景继续使用 `Audio(uri=...).load()`。
+`Audio`、音源、波形和流从 `osc_data.audio` 导入，标注和时间轴从
+`osc_data.annotation` 导入，SQLite 与数据集从 `osc_data.audio_db` 导入，评测与
+中文归一化从 `osc_data.speech_metrics` 导入。旧版 v12 SQLite 库可直接打开，不需要转换。
+`Audio.data` 保留 NumPy 的单声道 `(samples,)` 和多声道 `(channels, samples)` 布局。
+需要在 Notebook 播放音频时可安装 `osc-data[notebook]`。
+
+### Rust
+
+```bash
+cargo add osc-data
+```
+
+```rust
+use osc_data::annotation::Speech;
+use osc_data::audio::{AudioChannel, AudioSource};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let source = AudioSource::from_pcm_s16le(vec![0; 1600], 8_000, 1);
+    let mut audio = source.load()?;
+    let timeline = audio.timeline_mut(AudioChannel::Mono)?.unwrap();
+    timeline.annotate(0, 100, Speech::new())?;
+    Ok(())
+}
+```
+
+默认启用 SQLite、评测和 ModelScope 数据集；只需要音频和时间轴时可关闭默认 features。
 
 ## API 文档
 
@@ -281,6 +346,9 @@ osc-data/
 │   ├── image.py        # 图像处理
 │   ├── video.py        # 视频处理
 │   ├── audio.py        # 音频处理
+│   ├── annotation.py   # 标注与时间轴
+│   ├── audio_db.py     # SQLite 与数据集
+│   ├── speech_metrics.py # 语音评测
 │   ├── text.py         # 文本处理
 │   ├── text_stream.py  # 流式文本分割
 │   └── assets/         # 示例资源
@@ -292,6 +360,10 @@ osc-data/
 │   ├── lib.rs          # 模块入口
 │   ├── image.rs        # 图像处理核心
 │   ├── audio.rs        # 音频处理核心
+│   ├── audio/          # 解码、波形、流和文档模型
+│   ├── annotation/     # 标注与时间轴
+│   ├── audio_db/       # SQLite 与数据集
+│   ├── speech_metrics/ # 归一化与语音评测
 │   ├── text.rs         # 文本处理核心
 │   ├── text_stream.rs  # 流式文本分割核心
 │   └── reorder.rs      # 重排序等辅助逻辑
@@ -301,6 +373,7 @@ osc-data/
 │   └── ...
 ├── Cargo.toml          # Rust 配置
 ├── pyproject.toml      # Python 配置
+├── website/            # Next.js 文档与 Pagefind 搜索
 └── README.md           # 本文件
 ```
 
@@ -335,6 +408,19 @@ ruff format osc_data/ tests/
 cargo fmt
 ```
 
+### 发布
+
+PR 会验证 Rust、Python 和文档站。发布前先把 `Cargo.toml`、`Cargo.lock`
+和 `pyproject.toml` 的版本对齐；推送 `vX.Y.Z` 后，同一份源码会生成并验证
+跨平台 wheels、sdist、Rust crate 和静态文档，再发布到 PyPI、crates.io 和
+[GitHub Pages](https://di-osc.github.io/osc-data/)。
+
+首发前，仓库需配置 `PYPI_API_TOKEN` 和具有 `osc-data` 发布权限的
+`CARGO_REGISTRY_TOKEN`，并将 Settings → Pages 的 Source 设为 GitHub Actions，
+在 `github-pages` 环境允许 `v*.*.*` tag 部署。
+可以先在本地运行 `cargo package --locked` 检查 Rust 发布包。若单个平台发布失败，
+可以在 Actions 重跑失败任务；PyPI 和 crates.io 会跳过已上传的同版本产物。
+
 ## 依赖
 
 ### Python 依赖
@@ -347,10 +433,11 @@ cargo fmt
 - `wasabi` >= 1.1.0: 格式化日志输出
 
 ### Rust 依赖
-- `pyo3` >= 0.25.0: Python 绑定
+- `pyo3` 0.27: Python 绑定
 - `numpy`: NumPy 数组操作
 - `ndarray`: Rust 多维数组
-- `asr-data` >= 0.1.1: 音频解码、波形处理与重采样
+- `symphonia` / `rubato`: 音频解码和重采样
+- `rusqlite` / `rustfst` / `modelhub`: SQLite、中文归一化和 ModelScope
 - `image` >= 0.25.0: 图像处理
 - `regex`: 正则表达式
 
@@ -360,4 +447,7 @@ cargo fmt
 
 ## License
 
-本仓库当前 **未附带 `LICENSE` 文件**；使用前请自行确认授权范围或与维护者联系。若在 PyPI 发布页有单独声明，以发布页为准。
+本项目采用 [MIT License](LICENSE)。语音数据功能和文档站移植自
+[`di-osc/asr-data` v0.2.0](https://github.com/di-osc/asr-data/releases/tag/v0.2.0)；
+保留其 [MIT 版权声明](LICENSE-ASR)。中文归一化资源来源见
+[资源说明](osc_data/assets/text/speech/README.md)。
