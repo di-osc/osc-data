@@ -4,7 +4,6 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from docarray import DocList
 
 from osc_data.annotation import AudioEvent, Speaker, Speech, Transcription
 from osc_data.audio import AsrDataError, Audio, AudioSource
@@ -101,7 +100,7 @@ def test_resampling_an_edited_file_uses_current_samples_and_preserves_annotation
     np.testing.assert_array_equal(restored.data, expected.data)
 
 
-def test_docarray_serialization_and_copy_keep_media_fields():
+def test_audio_model_fields_and_deep_copy_without_docarray():
     audio = Audio.from_pcm(b"\0\0" * 80, 8000, id="doc")
     audio.timeline().annotate(0, 5, Speech())
     copy = audio.model_copy(deep=True)
@@ -110,12 +109,12 @@ def test_docarray_serialization_and_copy_keep_media_fields():
     assert audio.as_waveform().samples[0] == 0
     assert len(copy.timeline().reference) == 1
 
-    documents = DocList[Audio]([audio])
-    restored = DocList[Audio].from_bytes(documents.to_bytes())
-    assert type(restored[0]) is Audio
-    assert restored[0].id == "doc"
-    assert restored[0].sample_rate == 8000
-    np.testing.assert_array_equal(restored[0].data, audio.data)
+    restored = Audio.model_validate(audio.model_dump())
+    assert type(restored) is Audio
+    assert restored.id == "doc"
+    assert restored.sample_rate == 8000
+    assert type(restored.data) is np.ndarray
+    np.testing.assert_array_equal(restored.data, audio.data)
 
 
 def test_unified_async_audio_factories_and_streams():

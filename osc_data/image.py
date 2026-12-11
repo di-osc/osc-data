@@ -6,10 +6,9 @@ from typing import ClassVar
 import requests
 
 import numpy as np
-from docarray import BaseDoc
-from docarray.typing import ImageNdArray, ImageUrl
-from pydantic import Field, ConfigDict
+from pydantic import Field
 
+from osc_data._media import MediaModel
 from osc_data._core import (
     convert_to_rgb,
     resize_image,
@@ -22,38 +21,18 @@ from osc_data._core import (
 )
 
 
-class _ImageUrl(ImageUrl):
-    @classmethod
-    def extra_extensions(cls) -> list[str]:
-        """Return supported image suffixes even when the host has no MIME entry.
-
-        Example:
-            >>> "webp" in _ImageUrl.extra_extensions()
-            True
-        """
-        return ["png", "jpg", "jpeg", "webp", "bmp", "gif", "tiff", "tif"]
-
-
-class Image(BaseDoc):
+class Image(MediaModel):
     """Image object that represents an image file.
 
     Args:
         uri (Union[str, Path]): URL of the image file or local path.
-        data (NdArray): Image data (H, W, C) uint8 RGB/RGBA.
+        data (np.ndarray): Image data (H, W, C) uint8 RGB/RGBA.
         width (int): Image width in pixels.
         height (int): Image height in pixels.
         color_mode (str): Color mode of the image (e.g., "RGB", "RGBA", "L").
         source_format (str): Original file format (e.g., "png", "jpeg", "webp").
     """
 
-    model_config = ConfigDict(
-        arbitrary_types_allowed=True, validate_assignment=True, extra="ignore"
-    )
-
-    uri: _ImageUrl | None = Field(
-        None, description="URL of the image file or local path."
-    )
-    data: ImageNdArray = Field(None, description="Image data (H, W, C) uint8 RGB/RGBA.")
     width: int | None = Field(None, description="Image width in pixels.")
     height: int | None = Field(None, description="Image height in pixels.")
     color_mode: str | None = Field(None, description="Color mode (RGB, RGBA, L).")

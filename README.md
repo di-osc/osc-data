@@ -19,7 +19,7 @@
 - **语音数据与评测**：流式读取和重采样、分声道时间轴、标注、SQLite、ModelScope 数据集，以及转写、活动和说话人评测
 - **视频处理**：视频加载、帧提取、关键帧分割、音频提取与合并、保存；支持 MP4/MOV 等 FFmpeg 可解封装格式
 - **音视频同步**：音频时长自动调整（循环/静音填充）、音频截断警告
-- **高性能**：核心算法使用 Rust + PyO3 实现，Python 端使用 DocArray 类型系统
+- **高性能**：核心算法使用 Rust + PyO3 实现，Python 媒体对象使用 Pydantic 和 NumPy
 
 ## 安装
 
@@ -260,6 +260,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## API 文档
 
+`Audio`、`Image` 和 `Video` 接受字符串或 `pathlib.Path` 作为 `uri`，
+加载后的 `data` 是标准 `numpy.ndarray`。这些类不再支持 DocArray 的
+`DocList` 和 Protobuf 接口；批量处理可使用 Python 列表，复制媒体对象可用
+`model_copy(deep=True)`。语音波形、标注和元数据需要一起持久化时，使用 `AudioDB`。
+
 ### Image 类
 
 | 属性/方法 | 说明 |
@@ -428,10 +433,9 @@ PR 会验证 Rust、Python 和文档站。发布前先把 `Cargo.toml`、`Cargo.
 ### Python 依赖
 - `kaldifst` >= 1.7.14: FST / 文本相关依赖
 - `pydantic` >= 2.11.7: 数据验证
-- `docarray`: 多模态数据类型系统
 - `numpy`: 数组操作
 - `requests`: HTTP 请求
-- `av` >= 10.0.0: 视频/音频编解码
+- `av` >= 10.0.0: 视频编解码、音视频封装及部分音频输出格式；视频帧缩放由 Rust 实现
 - `wasabi` >= 1.1.0: 格式化日志输出
 
 ### Rust 依赖

@@ -115,9 +115,22 @@ class TestImageSave:
             img.save(str(tmp_path), file_format="webp")
             assert tmp_path.exists()
 
-            saved_img = Image(uri=str(tmp_path)).load()
+            saved_img = Image(uri=tmp_path).load()
+            assert saved_img.uri == tmp_path
+            assert type(saved_img.data) is np.ndarray
             assert saved_img.width == img.width
             assert saved_img.height == img.height
+
+    def test_load_image_without_extension(self, tmp_path):
+        path = tmp_path / "image"
+        path.write_bytes((ASSETS_DIR / "example_rgb.png").read_bytes())
+
+        loaded = Image(uri=path).load()
+
+        assert loaded.data.shape == (loaded.height, loaded.width, 3)
+        np.testing.assert_array_equal(
+            loaded.data, Image(uri=ASSETS_DIR / "example_rgb.png").load().data
+        )
 
     def test_save_to_existing_path_raises(self):
         """Test that saving to existing path raises FileExistsError."""

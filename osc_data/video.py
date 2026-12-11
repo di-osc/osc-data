@@ -7,38 +7,30 @@ import tempfile
 
 import av
 import numpy as np
-from docarray import BaseDoc
-from docarray.typing import VideoNdArray, VideoUrl
-from pydantic import Field, ConfigDict
+from pydantic import Field
 import requests
 from wasabi import Printer
 
+from osc_data._core import resize_video_frames
+from osc_data._media import MediaModel
 from osc_data.audio import Audio
 
 # Initialize wasabi printer
 msg = Printer()
 
 
-class Video(BaseDoc):
+class Video(MediaModel):
     """Video object that represents a video file.
 
     Args:
         uri (Union[str, Path]): URL of the video file or local path.
-        data (NdArray): Frames data (N, H, W, 3) uint8 RGB.
+        data (np.ndarray): Frames data (N, H, W, 3) uint8 RGB.
         fps (float): Frames per second.
         duration (float): Duration in seconds.
         has_audio (bool): Whether the video has audio track.
         prompt (str): Prompt text used to generate this video (for AI-generated videos).
     """
 
-    model_config = ConfigDict(
-        arbitrary_types_allowed=True, validate_assignment=True, extra="ignore"
-    )
-
-    uri: VideoUrl | None = Field(
-        None, description="URL of the video file or local path."
-    )
-    data: VideoNdArray = Field(None, description="Frames data (N, H, W, 3) uint8 RGB.")
     key_frames: list[int] | None = Field(None, description="Key frames")
     fps: int | None = Field(None, description="Frames per second")
     duration: float | None = Field(None, description="Duration in seconds")
@@ -77,7 +69,7 @@ class Video(BaseDoc):
                         if frame.key_frame:
                             key_frame_indices.append(i)
 
-                    # 将帧数据组合成VideoNdArray格式 (N, H, W, 3)
+                    # 将帧数据组合成 RGB 数组 (N, H, W, 3)
                     if frames:
                         self.data = np.array(frames, dtype=np.uint8)
                         self.key_frames = key_frame_indices
@@ -92,7 +84,7 @@ class Video(BaseDoc):
         # load remote video
         else:
             try:
-                response = requests.get(self.uri)
+                response = requests.get(str(self.uri))
                 with av.open(BytesIO(response.content)) as container:
                     video_stream = container.streams.video[0]
                     self.fps = round(video_stream.average_rate)
@@ -124,7 +116,7 @@ class Video(BaseDoc):
         self.uri = str(example_path)
         return self.load()
 
-    def split_by_key_frames(self, min_split_duration_s: int = 5) -> list[VideoNdArray]:
+    def split_by_key_frames(self, min_split_duration_s: int = 5) -> list[np.ndarray]:
         """Split the video by key frames."""
         if self.key_frames is None:
             raise ValueError("Key frames are not set")
@@ -298,20 +290,12 @@ class Video(BaseDoc):
         if self.data is None:
             raise ValueError("Video data is not set")
 
-        from PIL import Image as PILImage
-
-        resized_frames = []
-        for frame in self.data:
-            # Convert numpy array to PIL Image
-            pil_img = PILImage.fromarray(frame)
-            # Resize using bilinear interpolation
-            resized = pil_img.resize((width, height), PILImage.Resampling.BILINEAR)
-            # Convert back to numpy array
-            resized_frames.append(np.array(resized))
+        if width <= 0 or height <= 0:
+            raise ValueError("Resize dimensions must be positive")
 
         return Video(
             uri=self.uri,
-            data=np.array(resized_frames, dtype=np.uint8),
+            data=resize_video_frames(self.data, height, width),
             fps=self.fps,
             duration=self.duration,
             has_audio=self.has_audio,

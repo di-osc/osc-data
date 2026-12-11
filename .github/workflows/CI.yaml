@@ -51,7 +51,7 @@ jobs:
           cd "$RUNNER_TEMP"
           uv run --no-project --no-config --no-python-downloads \
             --python "$(python -c 'import sys; print(sys.executable)')" \
-            --with "$GITHUB_WORKSPACE" --with pytest --with 'docarray[proto]' --with ipython \
+            --with "$GITHUB_WORKSPACE" --with pytest --with ipython \
             pytest --import-mode=importlib "$GITHUB_WORKSPACE/tests"
 
   website:

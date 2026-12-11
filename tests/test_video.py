@@ -20,9 +20,10 @@ class TestVideoLoad:
     def test_load_local_video(self):
         """Test loading local video file."""
         video_path = ASSETS_DIR / "example.mp4"
-        video = Video(uri=str(video_path)).load()
+        video = Video(uri=video_path).load()
 
-        assert video.data is not None
+        assert video.uri == video_path
+        assert type(video.data) is np.ndarray
         assert video.fps is not None
         assert video.duration is not None
         assert video.data.shape[0] > 0  # At least one frame
@@ -225,6 +226,28 @@ class TestVideoResize:
 
         assert resized.width == 256
         assert resized.height == 256
+
+    def test_resize_noncontiguous_frames_to_different_aspect_ratio(self, tmp_path):
+        frames = np.empty((2, 8, 12, 3), dtype=np.uint8)
+        frames[0] = (240, 10, 0)
+        frames[1] = (0, 20, 230)
+        source = tmp_path / "video.mp4"
+        video = Video(uri=source, data=frames[:, :, ::-1], fps=10)
+
+        resized = video.resize(5, 9)
+
+        assert resized.uri == source
+        assert resized.fps == 10
+        assert type(resized.data) is np.ndarray
+        assert resized.data.shape == (2, 9, 5, 3)
+        for before, after in zip(frames, resized.data):
+            np.testing.assert_array_equal(after, np.broadcast_to(before[0, 0], after.shape))
+
+    @pytest.mark.parametrize("width,height", [(0, 8), (8, -1)])
+    def test_resize_rejects_nonpositive_size(self, width, height):
+        video = Video(data=np.zeros((1, 8, 8, 3), dtype=np.uint8))
+        with pytest.raises(ValueError, match="Resize dimensions must be positive"):
+            video.resize(width, height)
 
     def test_resize_without_data_raises(self):
         """Test that resizing without data raises ValueError."""

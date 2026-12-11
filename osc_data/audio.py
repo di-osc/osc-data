@@ -1,13 +1,10 @@
 import asyncio
 from pathlib import Path
-from typing import Union
 from weakref import ref
 
 import av
 import numpy as np
-from docarray import BaseDoc
-from docarray.typing import NdArray
-from pydantic import ConfigDict, Field, PrivateAttr
+from pydantic import Field, PrivateAttr
 
 from ._core import (
     AsrDataError,
@@ -21,6 +18,7 @@ from ._core import (
     _AudioDocument,
 )
 from .annotation import Timeline
+from ._media import MediaModel
 
 __all__ = [
     "AsrDataError", "Audio", "AudioChunk", "AudioFormat", "AudioInfo",
@@ -28,32 +26,18 @@ __all__ = [
 ]
 
 
-class Audio(BaseDoc):
+class Audio(MediaModel):
     """Audio object that represents an audio file.
 
     Args:
-        uri (Union[str, Path]): URL of the audio file or local path.
+        uri (str | Path): URL of the audio file or local path.
         sample_rate (Optional[int], optional): Sample rate of the audio file. Defaults to None.
-        data (Optional[NdArray], optional): Data of the audio file. Defaults to None.
+        data (np.ndarray | None): Data of the audio file. Defaults to None.
     """
 
-    model_config = ConfigDict(
-        arbitrary_types_allowed=True, validate_assignment=True, extra="ignore"
-    )
-    uri: Union[str, Path] | None = Field(
-        None, description="URL of the audio file or local path."
-    )
     sample_rate: int | None = Field(None, description="Sample rate of the audio file.")
-    data: NdArray = Field(None, description="Data of the audio file.")
     _document: _AudioDocument | None = PrivateAttr(default=None)
     _loaded_uri: str | None = PrivateAttr(default=None)
-
-    def __getattr__(self, name):
-        # DocArray overrides Pydantic's private attribute lookup for column views.
-        if name in ("_document", "_loaded_uri"):
-            private = object.__getattribute__(self, "__pydantic_private__")
-            return private.get(name) if private is not None else None
-        return super().__getattr__(name)
 
     @classmethod
     def _from_document(cls, document: _AudioDocument) -> "Audio":

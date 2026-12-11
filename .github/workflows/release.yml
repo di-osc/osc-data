@@ -110,7 +110,7 @@ jobs:
           cd "$RUNNER_TEMP"
           uv run --no-project --no-config --no-python-downloads \
             --python "$(python -c 'import sys; print(sys.executable)')" \
-            --with "$artifact" --with pytest --with 'docarray[proto]' --with ipython \
+            --with "$artifact" --with pytest --with ipython \
             pytest --import-mode=importlib "$GITHUB_WORKSPACE/tests"
       # Some dependencies do not ship 32-bit wheels. Test the native extension
       # without resolving those packages, in a matching 32-bit interpreter.
@@ -180,7 +180,7 @@ jobs:
           uv run --no-project --no-config --no-python-downloads \
             --python "$(python -c 'import sys; print(sys.executable)')" \
             --with "$GITHUB_WORKSPACE/dist/osc_data-$VERSION.tar.gz" \
-            --with pytest --with 'docarray[proto]' --with ipython \
+            --with pytest --with ipython \
             pytest --import-mode=importlib "$GITHUB_WORKSPACE/tests"
       - uses: actions/upload-artifact@v4
         with:
