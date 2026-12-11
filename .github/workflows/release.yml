@@ -87,8 +87,8 @@ jobs:
             target: i686-unknown-linux-gnu
             manylinux: manylinux_2_28
             container: quay.io/pypa/manylinux_2_28_i686
-            # Use the runner resolver for the i686 libatomic install from AlmaLinux Vault.
-            docker-options: --network host
+            # Build with 64-bit Cargo; the 32-bit image is only needed to test wheels.
+            cross-build: true
             smoke-only: true
           - os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -124,6 +124,7 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          CROSS_BUILD: ${{ matrix.cross-build || false }}
         run: |
           python - <<'PY'
           import os
@@ -135,7 +136,9 @@ jobs:
           # pre-release interpreters that may be present on hosted images.
           target = os.environ["TARGET"]
           versions = range(10, 15)
-          if target.endswith("-linux-gnu"):
+          if os.environ["CROSS_BUILD"] == "true":
+              paths = [f"3.{minor}" for minor in versions]
+          elif target.endswith("-linux-gnu"):
               paths = [f"/opt/python/cp3{minor}-cp3{minor}/bin/python" for minor in versions]
           elif target == "i686-pc-windows-msvc":
               paths = [Path(sys.executable).as_posix()]
@@ -167,9 +170,8 @@ jobs:
         with:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
-          container: ${{ matrix.container }}
-          docker-options: ${{ matrix.docker-options }}
-          args: --release --locked --out dist --interpreter ${{ steps.python.outputs.interpreters }}
+          container: ${{ matrix.cross-build && 'off' || matrix.container }}
+          args: --release --locked --out dist ${{ matrix.cross-build && '--zig' || '' }} --interpreter ${{ steps.python.outputs.interpreters }}
           sccache: true
       - uses: astral-sh/setup-uv@v7
         if: ${{ !matrix.smoke-only }}
