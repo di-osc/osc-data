@@ -1,7 +1,7 @@
 ---
 title: 音频
 teaser: 创建音频来源，加载、处理和流式读取音频
-section: asr
+section: audio
 menu:
   - ['音频来源', 'source']
   - ['探测音频', 'probe']
@@ -10,9 +10,9 @@ menu:
   - ['流式加载', 'streaming']
 ---
 
-音频处理从 [`AudioSource`](/asr/api#audio-source) 开始。它只描述数据来自哪
-里；`load()` 产生完整 [`Audio`](/asr/api#audio)，`stream()` 产生与其平级的
-[`AudioStream`](/asr/api#audio-stream)。模型通过 Audio、AudioStream、
+音频处理从 [`AudioSource`](/docs/audio/api#audio-source) 开始。它只描述数据来自哪
+里；`load()` 产生完整 [`Audio`](/docs/audio/api#audio)，`stream()` 产生与其平级的
+[`AudioStream`](/docs/audio/api#audio-stream)。模型通过 Audio、AudioStream、
 Timeline 或 AudioChunk 的波形视图取得所需样本。
 
 右侧 Example 按页面顺序连续执行，后面的示例会直接使用前面创建的变量。
@@ -72,7 +72,7 @@ Timeline 或 AudioChunk 的波形视图取得所需样本。
 ## 探测音频 {id="probe"}
 
 `source.probe()` 读取音频容器或 PCM 参数，返回
-[`AudioInfo`](/asr/api#audio-info)，但不会把采样解码为浮点数组。它适合在创建
+[`AudioInfo`](/docs/audio/api#audio-info)，但不会把采样解码为浮点数组。它适合在创建
 标注文档前取得原始采样率、声道数、帧数和时长。
 
 > #### Python Example
@@ -173,7 +173,7 @@ timeline 或 annotation 时，才需要按相应 API 的规则转换为毫秒整
 
 ### 卡片渲染 {id="rendering"}
 
-[`Audio`](/asr/api#audio) 和 [`Waveform`](/asr/api#waveform) 也可以直接展
+[`Audio`](/docs/audio/api#audio) 和 [`Waveform`](/docs/audio/api#waveform) 也可以直接展
 示成卡片：终端里打印 `terminal_view()`，Jupyter 中由 `_repr_html_` 画出 HTML 卡片。
 Rust 通过 `Display`（`println!("{audio}")`）或 `terminal_view()` 输出，Python 则是
 `str(audio)` / `str(waveform)` 和 notebook 的富文本输出。
@@ -183,7 +183,7 @@ Rust 通过 `Display`（`println!("{audio}")`）或 `terminal_view()` 输出，P
   `modelscope`。
 - 每个声道一张卡片：波形画在时间刻度上方，下面依次是时间文字和标尺。
 - `Audio` 的声道卡片在刻度下继续画 reference / prediction 事件条和转写轨道，写法
-  与 [`Timeline`](/asr/api#timeline) 卡片一致。
+  与 [`Timeline`](/docs/audio/api#timeline) 卡片一致。
 
 ## 音频处理 {id="processing"}
 
@@ -235,8 +235,8 @@ Rust 通过 `Display`（`println!("{audio}")`）或 `terminal_view()` 输出，P
 | `display(...)`                         | 在 IPython 或 Notebook 中播放指定时间范围 |
 
 Python 中所有能够调用 `as_waveform()` 的对象也提供相同签名的 `display()`：
-[`Audio`](/asr/api#audio)、[`AudioStream`](/asr/api#audio-stream)、
-[`AudioChunk`](/asr/api#audio-chunk) 和 [`Timeline`](/asr/api#timeline)。
+[`Audio`](/docs/audio/api#audio)、[`AudioStream`](/docs/audio/api#audio-stream)、
+[`AudioChunk`](/docs/audio/api#audio-chunk) 和 [`Timeline`](/docs/audio/api#timeline)。
 Rust 中可直接取得相同时间范围的波形；播放由调用侧的音频输出工具负责。
 
 > #### Python Example

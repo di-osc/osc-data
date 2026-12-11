@@ -15,17 +15,17 @@ function getActiveHeading(items, slug) {
             }
         }
     }
-    return 'Documentation'
+    return '文档'
 }
 
 const DropdownNavigation = ({ items, defaultValue }) => {
     return (
         <div className={classes['dropdown']}>
-            <Dropdown className={classes['dropdown-select']} defaultValue={defaultValue}>
-                <option disabled>Select page...</option>
-                {items.map((section, i) =>
-                    section.items.map(({ text, url }, j) => (
-                        <option value={url} key={j}>
+            <Dropdown key={defaultValue} className={classes['dropdown-select']} defaultValue={defaultValue} label="章节导航">
+                <option disabled>选择页面</option>
+                {items.map((section) =>
+                    section.items.map(({ text, url }) => (
+                        <option value={url} key={url}>
                             {section.label} &rsaquo; {text}
                         </option>
                     ))
@@ -60,6 +60,7 @@ export default function Sidebar({ items = [], slug }) {
                                     to={url}
                                     onClick={onClick}
                                     className={itemClassNames}
+                                    aria-current={active ? 'page' : undefined}
                                     hideIcon
                                 >
                                     {text}
@@ -91,12 +92,6 @@ Sidebar.propTypes = {
                     ),
                 })
             ).isRequired,
-        })
-    ),
-    pageMenu: PropTypes.arrayOf(
-        PropTypes.shape({
-            text: PropTypes.string.isRequired,
-            id: PropTypes.string.isRequired,
         })
     ),
 }

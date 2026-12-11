@@ -8,6 +8,8 @@ import Title from '../components/title'
 import Footer from '../components/footer'
 import Sidebar from '../components/sidebar'
 import Main from '../components/main'
+import Link from '../components/link'
+import classes from '../styles/toc.module.sass'
 import { getCurrentSource, github } from '../components/util'
 
 import sidebars from '../../meta/sidebars.json'
@@ -48,7 +50,7 @@ export default function Docs({ pageContext, children }) {
 
     return (
         <>
-            {sidebar && <Sidebar items={sidebar.items} pageMenu={pageMenu} slug={slug} />}
+            {sidebar && <Sidebar items={sidebar.items} slug={slug} />}
             <Main
                 section={section}
                 theme={theme || 'blue'}
@@ -66,6 +68,16 @@ export default function Docs({ pageContext, children }) {
                     id="_title"
                     apiDetails={apiDetails}
                 />
+                {pageMenu.length > 0 && (
+                    <details key={slug} className={classes.root} data-pagefind-ignore="">
+                        <summary>本页目录</summary>
+                        <ul>
+                            {pageMenu.map(({ id, text }) => (
+                                <li key={id}><Link to={`#${id}`}>{text}</Link></li>
+                            ))}
+                        </ul>
+                    </details>
+                )}
                 {children}
                 {subFooter}
             </Main>

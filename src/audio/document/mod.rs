@@ -107,16 +107,18 @@ impl Audio {
         AudioSource::from_pcm_s16le(bytes, sample_rate, channels).load()
     }
 
-    /// 从任意 [`AudioSource`] 加载文档，并生成随机 ID。
+    /// 只探测音频并生成随机 ID；等到调用 [`Self::as_waveform`] 时再解码。
+    ///
+    /// 这是 [`Self::probe_source`] 的便捷入口。要完整解码，请用 [`Self::from_source`]。
     ///
     /// # Errors
     ///
     /// 探测来源失败时返回错误。
     pub fn new(source: impl Into<AudioSource>) -> anyhow::Result<Self> {
-        Self::with_id(new_audio_id(), source)
+        Self::probe_source(source)
     }
 
-    /// 从任意来源加载文档并指定 ID。
+    /// 只探测音频并指定 ID；等到调用 [`Self::as_waveform`] 时再解码。
     ///
     /// # Errors
     ///
@@ -128,9 +130,44 @@ impl Audio {
         Self::with_id_from_source(audio_id, source)
     }
 
-    /// [`Self::new`] 的别名。
+    /// 完整解码 `source`，返回带随机 ID 和已缓存波形的文档。
+    ///
+    /// # Errors
+    ///
+    /// 无法读取或解码来源时返回错误。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use osc_data::audio::{Audio, AudioSource};
+    ///
+    /// let source = AudioSource::from_pcm_s16le(vec![0, 0], 8_000, 1);
+    /// let mut audio = Audio::from_source(source)?;
+    /// assert_eq!(audio.as_waveform()?.frame_count(), 1);
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
     pub fn from_source(source: impl Into<AudioSource>) -> anyhow::Result<Self> {
-        Self::new(source)
+        source.into().load()
+    }
+
+    /// 只探测 `source`，返回带随机 ID 的文档；不缓存波形。
+    ///
+    /// # Errors
+    ///
+    /// 无法探测来源时返回错误。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use osc_data::audio::{Audio, AudioSource};
+    ///
+    /// let source = AudioSource::from_pcm_s16le(vec![0, 0], 8_000, 1);
+    /// let audio = Audio::probe_source(source)?;
+    /// assert_eq!(audio.info.sample_rate, 8_000);
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
+    pub fn probe_source(source: impl Into<AudioSource>) -> anyhow::Result<Self> {
+        Self::with_id(new_audio_id(), source)
     }
 
     /// 探测 `source` 后构造带指定 ID 的文档（此时尚未解码波形）。
@@ -147,15 +184,50 @@ impl Audio {
         Ok(Self::with_id_from_info(audio_id, source, &info))
     }
 
-    /// 异步探测来源后构造文档，自动生成 ID。
+    /// 异步完整解码 `source`，返回带随机 ID 和已缓存波形的文档。
+    ///
+    /// # Errors
+    ///
+    /// 无法读取、解码来源或加载任务失败时返回错误。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use osc_data::audio::{Audio, AudioSource};
+    ///
+    /// tokio::runtime::Runtime::new()?.block_on(async {
+    ///     let source = AudioSource::from_pcm_s16le(vec![0, 0], 8_000, 1);
+    ///     let mut audio = Audio::afrom_source(source).await?;
+    ///     assert_eq!(audio.as_waveform()?.frame_count(), 1);
+    ///     Ok::<(), anyhow::Error>(())
+    /// })?;
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
+    pub async fn afrom_source(source: impl Into<AudioSource>) -> anyhow::Result<Self> {
+        source.into().aload().await
+    }
+
+    /// 异步只探测 `source`，返回带随机 ID 的文档；不缓存波形。
     ///
     /// # Errors
     ///
     /// 探测失败时返回错误。
-    pub async fn afrom_source(source: impl Into<AudioSource>) -> anyhow::Result<Self> {
-        let source = source.into();
-        let info = source.aprobe().await?;
-        Ok(Self::from_info(source, &info))
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use osc_data::audio::{Audio, AudioSource};
+    ///
+    /// tokio::runtime::Runtime::new()?.block_on(async {
+    ///     let source = AudioSource::from_pcm_s16le(vec![0, 0], 8_000, 1);
+    ///     let audio = Audio::aprobe_source(source).await?;
+    ///     assert_eq!(audio.info.sample_rate, 8_000);
+    ///     Ok::<(), anyhow::Error>(())
+    /// })?;
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
+    pub async fn aprobe_source(source: impl Into<AudioSource>) -> anyhow::Result<Self> {
+        Self::with_id_afrom_source(new_audio_id(), source).await
     }
 
     /// 异步探测来源后构造指定 ID 的文档。

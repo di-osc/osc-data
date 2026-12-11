@@ -1,6 +1,6 @@
 {
     "title": "osc-data",
-    "description": "用 Python 和 Rust 处理文本、图像、音频、视频与 ASR 数据。",
+    "description": "用 Python 和 Rust 处理文本、图像、音频和视频。音频支持流式读取、时间轴标注、SQLite 数据集和转写评测。",
     "slogan": "Python 和 Rust 多模态数据处理",
     "domain": "di-osc.github.io/osc-data",
     "company": "di-osc",
@@ -9,22 +9,21 @@
     "theme": "#09a3d5",
     "sections": [
         { "id": "docs", "title": "osc-data", "theme": "blue" },
-        { "id": "asr", "title": "osc-data ASR", "theme": "blue" }
+        { "id": "audio", "title": "osc-data", "theme": "blue" }
     ],
     "navigation": [
         { "text": "文本", "url": "/docs/text" },
         { "text": "图像", "url": "/docs/image" },
         { "text": "音频", "url": "/docs/audio" },
-        { "text": "视频", "url": "/docs/video" },
-        { "text": "ASR", "url": "/asr" }
+        { "text": "视频", "url": "/docs/video" }
     ],
     "footer": [
         {
             "label": "文档",
             "items": [
                 { "text": "首页", "url": "/" },
-                { "text": "Python API", "url": "/asr/api" },
-                { "text": "Rust API", "url": "/asr/rust" }
+                { "text": "音频 · Python API", "url": "/docs/audio/api" },
+                { "text": "音频 · Rust API", "url": "/docs/audio/rust" }
             ]
         },
         {

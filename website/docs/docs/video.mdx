@@ -22,16 +22,16 @@ print(len(segments))
 
 ## 提取和替换音轨 {id="audio-track"}
 
-`extract_audio()` 从视频提取 `osc_data.audio.Audio`。替换音轨时，将目标路径
+`extract_audio()` 从带音轨的视频提取 `osc_data.audio.Audio`；没有音轨时会报错。
+替换音轨时，将目标路径
 传给 `merge_audio()` 以写出保留音轨的完整封装；直接调用 `Video.save()` 只会编码视频帧。
 
 ```python
 from osc_data.audio import Audio
 from osc_data.video import Video
 
-video = Video(uri="input.mp4").load()
-if video.has_audio:
-    video.extract_audio().save("original.wav")
+video = Video(uri="input-with-audio.mp4").load()
+video.extract_audio().save("original.wav")
 
 music = Audio(uri="music.mp3").load()
 video.merge_audio(music, "with-music.mp4", audio_mode="loop")

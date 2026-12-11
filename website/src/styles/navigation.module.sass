@@ -56,7 +56,6 @@
 
 .is-active
     color: var(--color-dark)
-    pointer-events: none
 
 .github
     align-items: center
@@ -72,21 +71,6 @@
     &:hover
         background: var(--color-theme-light)
         color: var(--color-theme-dark)
-
-.dropdown
-    --dropdown-text-color: var(--color-theme-dark)
-    font-family: var(--font-secondary)
-    font-size: 1.6rem
-    font-weight: bold
-    color: var(--color-theme-dark)
-    text-transform: uppercase
-    margin-right: 0.5rem
-    border: 2px solid var(--color-back)
-    border-radius: 2em
-
-    &:focus
-        border: 2px dotted var(--color-theme)
-        outline: none
 
 .has-alert
     display: inline-flex
@@ -120,8 +104,28 @@
         display: none
 
 @include breakpoint(max, xs)
+    .root
+        gap: 0.5rem
+        padding: 0 0.65rem
+
+    .menu
+        flex: 1 1 auto
+        overflow-x: auto
+
     .list
-        display: none
+        flex: 1 0 auto
+        justify-content: space-evenly
+        gap: 0.15rem
+
+    .item
+        font-size: 1.25rem
+        white-space: nowrap
+
+        a
+            display: inline-flex
+            align-items: center
+            min-height: 44px
+            padding: 0 0.3rem
 
     .has-alert
         display: inline
@@ -135,6 +139,12 @@
     .title
         font-size: 1.8rem
 
-@include breakpoint(min, sm)
-    .dropdown
-        display: none
+@media (max-width: 360px)
+    .root
+        gap: 0.35rem
+
+    .item a
+        padding: 0 0.2rem
+
+    .github
+        padding-inline: 0.45rem

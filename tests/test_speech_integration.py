@@ -1,12 +1,13 @@
 import asyncio
 import shutil
+import wave
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from osc_data.annotation import AudioEvent, Speaker, Speech, Transcription
-from osc_data.audio import AsrDataError, Audio, AudioSource
+from osc_data.audio import AsrDataError, Audio, AudioSource, AudioStream
 from osc_data.audio_db import AudioDB
 from osc_data.speech_metrics import evaluate_dataset
 
@@ -79,6 +80,47 @@ def test_transformed_stream_and_array_only_audio_round_trip(tmp_path):
         restored = AudioDB.open(db_path)[audio.id].load()
         assert restored.sample_rate == audio.sample_rate
         np.testing.assert_array_equal(restored.data, audio.data)
+
+
+def test_source_and_pcm_stream_options_match_rust():
+    # 225 ms of stereo PCM, matching the Rust streaming regression.
+    pcm = b"\0" * 7200
+    source = AudioSource.from_pcm(pcm, 8000, channels=2)
+    defaults = source.stream()
+    assert defaults.id
+    assert (defaults.info.sample_rate, defaults.info.channels) == (8000, 2)
+    assert next(iter(defaults)).info.frame_count == 800
+
+    for stream in (
+        source.stream(80, id="aligned", sample_rate=16000, mono=True),
+        AudioStream.from_pcm(
+            pcm, 8000, 2, 80, id="aligned", target_sample_rate=16000, mono=True
+        ),
+    ):
+        assert (stream.info.sample_rate, stream.info.channels) == (16000, 1)
+        assert [(chunk.offset_ms, chunk.info.frame_count) for chunk in stream] == [
+            (0, 1280),
+            (80, 1280),
+            (160, 1040),
+        ]
+        audio = stream.to_audio()
+        assert audio.id == "aligned"
+        assert audio.as_waveform().frame_count == 3600
+
+
+def test_audio_from_source_caches_waveform(tmp_path):
+    path = tmp_path / "source.wav"
+    with wave.open(str(path), "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", "not compressed"))
+        wav.writeframes(b"\0\x20")
+    source = AudioSource.from_path(path)
+    eager = Audio.from_source(source, id="sync")
+    async_eager = asyncio.run(Audio.afrom_source(source, id="async"))
+    path.unlink()
+
+    assert (eager.id, async_eager.id) == ("sync", "async")
+    for audio in (eager, async_eager):
+        np.testing.assert_array_equal(audio.as_waveform().samples, [0.25])
 
 
 def test_resampling_an_edited_file_uses_current_samples_and_preserves_annotations(tmp_path):
