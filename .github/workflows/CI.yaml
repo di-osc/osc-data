@@ -9,6 +9,10 @@ on:
         description: "Upload the static Pages export; Python is tested from release artifacts"
         type: boolean
         default: false
+      source-sha:
+        description: "Exact source commit for a tagged release"
+        type: string
+        default: ""
     outputs:
       pages-artifact:
         value: ${{ jobs.website.outputs.pages-artifact }}
@@ -23,6 +27,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.source-sha || github.sha }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked --all-targets
@@ -69,6 +74,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ inputs.source-sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:

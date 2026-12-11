@@ -3,39 +3,57 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to retry with the workflow on main"
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   version:
     name: Validate the release tag
+    if: ${{ github.event_name == 'push' || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      source-sha: ${{ steps.version.outputs.source-sha }}
     steps:
+      - name: Validate tag format before checkout
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Expected a vX.Y.Z release tag."
+            exit 1
+          fi
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event_name == 'push' && github.sha || format('refs/tags/{0}', inputs.tag) }}
+          fetch-depth: ${{ github.event_name == 'workflow_dispatch' && '0' || '1' }}
           persist-credentials: false
+      - name: Confirm the retry tag is on main
+        if: github.event_name == 'workflow_dispatch'
+        run: git merge-base --is-ancestor HEAD origin/main
       - name: Match both manifests to the tag
         id: version
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           python3 - <<'PY'
           import os
-          import re
+          import subprocess
           import tomllib
           from pathlib import Path
 
           tag = os.environ["TAG"]
-          if not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", tag):
-              raise SystemExit(f"Expected a vX.Y.Z release tag, got {tag!r}")
           version = tag[1:]
           for name, section in (("Cargo.toml", "package"), ("pyproject.toml", "project")):
               actual = tomllib.loads(Path(name).read_text(encoding="utf-8"))[section]["version"]
@@ -43,6 +61,8 @@ jobs:
                   raise SystemExit(f"{name} declares {actual!r}, but {tag} requires {version!r}")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
               print(f"version={version}", file=output)
+              source_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+              print(f"source-sha={source_sha}", file=output)
           PY
 
   checks:
@@ -50,6 +70,7 @@ jobs:
     uses: ./.github/workflows/CI.yaml
     with:
       release: true
+      source-sha: ${{ needs.version.outputs.source-sha }}
 
   wheels:
     name: Wheels (${{ matrix.target }})
@@ -64,8 +85,8 @@ jobs:
             manylinux: manylinux2014
           - os: ubuntu-latest
             target: i686-unknown-linux-gnu
-            manylinux: manylinux2014
-            container: quay.io/pypa/manylinux2014_i686
+            manylinux: manylinux_2_28
+            container: quay.io/pypa/manylinux_2_28_i686
             smoke-only: true
           - os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -81,18 +102,71 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.version.outputs.source-sha }}
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        if: runner.os != 'Linux' && !matrix.smoke-only
+        with:
+          python-version: |
+            3.11
+            3.12
+            3.13
+            3.14
+          architecture: ${{ matrix.python-arch }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.10"
           architecture: ${{ matrix.python-arch }}
+      - name: Select supported wheel interpreters
+        id: python
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          python - <<'PY'
+          import os
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          # PyO3 0.27 supports CPython through 3.14. Do not discover newer
+          # pre-release interpreters that may be present on hosted images.
+          target = os.environ["TARGET"]
+          versions = range(10, 15)
+          if target.endswith("-linux-gnu"):
+              paths = [f"/opt/python/cp3{minor}-cp3{minor}/bin/python" for minor in versions]
+          elif target == "i686-pc-windows-msvc":
+              paths = [Path(sys.executable).as_posix()]
+          else:
+              found = {sys.version_info.minor: Path(sys.executable).as_posix()}
+              for directory in map(Path, os.get_exec_path()):
+                  candidates = (
+                      [directory / "python.exe"] if os.name == "nt"
+                      else [directory / f"python3.{minor}" for minor in versions if minor not in found]
+                  )
+                  for path in candidates:
+                      if not path.is_file() or "WindowsApps" in path.parts:
+                          continue
+                      result = subprocess.run(
+                          [path, "-c", "import sys; print(sys.version_info.minor)"],
+                          capture_output=True, text=True,
+                      )
+                      if result.returncode == 0 and result.stdout.strip().isdigit():
+                          found.setdefault(int(result.stdout), path.as_posix())
+                  if all(minor in found for minor in versions):
+                      break
+              if any(minor not in found for minor in versions):
+                  raise SystemExit(f"Expected CPython 3.10–3.14 on PATH, found: {sorted(found)}")
+              paths = [found[minor] for minor in versions]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print("interpreters=" + " ".join(f'"{path}"' for path in paths), file=output)
+          PY
       - uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           container: ${{ matrix.container }}
-          args: --release --locked --out dist --find-interpreter
+          args: --release --locked --out dist --interpreter ${{ steps.python.outputs.interpreters }}
           sccache: true
       - uses: astral-sh/setup-uv@v7
         if: ${{ !matrix.smoke-only }}
@@ -149,7 +223,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.version.outputs.source-sha }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - uses: actions/setup-python@v5
@@ -241,7 +315,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.version.outputs.source-sha }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo package --locked
@@ -300,7 +374,7 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.registry.outputs.published == 'false'
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ needs.version.outputs.source-sha }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         if: steps.registry.outputs.published == 'false'
