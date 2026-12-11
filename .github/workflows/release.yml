@@ -87,6 +87,8 @@ jobs:
             target: i686-unknown-linux-gnu
             manylinux: manylinux_2_28
             container: quay.io/pypa/manylinux_2_28_i686
+            # Use the runner resolver for the i686 libatomic install from AlmaLinux Vault.
+            docker-options: --network host
             smoke-only: true
           - os: windows-latest
             target: x86_64-pc-windows-msvc
@@ -166,6 +168,7 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           container: ${{ matrix.container }}
+          docker-options: ${{ matrix.docker-options }}
           args: --release --locked --out dist --interpreter ${{ steps.python.outputs.interpreters }}
           sccache: true
       - uses: astral-sh/setup-uv@v7
