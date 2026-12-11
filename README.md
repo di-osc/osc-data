@@ -181,17 +181,19 @@ video.save("output.mp4", format="mp4", codec="h264")
 ### 音频处理
 
 ```python
+import numpy as np
+
+from osc_data._core import audio as core_audio
 from osc_data.audio import Audio
 
-# 加载音频
-audio = Audio(uri="./audio.wav").load()
+# 使用随包提供的音频；自己的文件可用 Audio(uri="./audio.wav").load()
+audio = Audio().load_example()
 
 print(f"采样率: {audio.sample_rate} Hz, 时长: {audio.duration_s:.2f} s")
 
-# 计算分贝
-from osc_data._core import audio as core_audio
-
-db = core_audio.compute_decibel(audio.data, audio.sample_rate)
+# 按声道计算整段音频的能量分贝，每声道一行
+frames = np.atleast_2d(np.asarray(audio.data, dtype=np.float64))
+print(core_audio.compute_decibel(frames))
 ```
 
 ### 语音标注、存储与评测
