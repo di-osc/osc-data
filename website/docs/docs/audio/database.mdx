@@ -1,7 +1,7 @@
 ---
 title: 数据库
 teaser: 持久化、查询和批量维护 Audio 数据
-section: asr
+section: audio
 menu:
   - ['打开数据库', 'open']
   - ['增删改查', 'crud']
@@ -11,8 +11,8 @@ menu:
   - ['只读模式', 'readonly']
 ---
 
-[`AudioDB`](/asr/api#audio-db) 使用一个 SQLite 文件持久化
-[`Audio`](/asr/api#audio)。数据库保存音频来源、`AudioInfo`、
+[`AudioDB`](/docs/audio/api#audio-db) 使用一个 SQLite 文件持久化
+[`Audio`](/docs/audio/api#audio)。数据库保存音频来源、`AudioInfo`、
 timeline、annotation 和业务元数据，不复制解码后的浮点样本。
 
 右侧 Example 按页面顺序连续执行，后面的示例会直接使用前面创建的数据库和文档。
@@ -54,17 +54,17 @@ timeline、annotation 和业务元数据，不复制解码后的浮点样本。
 application ID 和 schema version。当前仅接受 schema v12；打开普通 SQLite 文件或其
 他版本时会立即报错，而不是尝试迁移或按错误结构读写。
 
-一个数据库可以包含大量 [`Audio`](/asr/api#audio)，但每个文档 ID 必须
+一个数据库可以包含大量 [`Audio`](/docs/audio/api#audio)，但每个文档 ID 必须
 唯一。路径只决定数据库文件位置，不会改变
-[`AudioSource`](/asr/api#audio-source) 中保存的本地路径或 URL。
+[`AudioSource`](/docs/audio/api#audio-source) 中保存的本地路径或 URL。
 
 `AudioInfo` 与文档一起持久化。因此读取数据库记录时不会重新打开本地文件或请求
 URL；即使原始来源暂时不可用，仍然可以读取采样率、声道、帧数、时长和全部标注。
 
 ## 增删改查 {id="crud"}
 
-[`AudioDB`](/asr/api#audio-db) 同时提供显式方法和类似字典的读取协议。插入、
-更新和删除都以 [`Audio`](/asr/api#audio) ID 为记录主键。
+[`AudioDB`](/docs/audio/api#audio-db) 同时提供显式方法和类似字典的读取协议。插入、
+更新和删除都以 [`Audio`](/docs/audio/api#audio) ID 为记录主键。
 
 > #### Python Example
 >
@@ -128,7 +128,7 @@ URL；即使原始来源暂时不可用，仍然可以读取采样率、声道�
 ；只有内容确实发生变化、`update()` 返回 `True` 时才更新修改时间。无变化的更新不
 会改变时间，`update_many()` 中实际变化的记录使用同一个批次时间。
 
-这两个时间属于数据库存储信息，不会写入 [`Audio`](/asr/api#audio) 或
+这两个时间属于数据库存储信息，不会写入 [`Audio`](/docs/audio/api#audio) 或
 `doc.metadata`，用户也不能手动设置。
 
 ### 查询与分页 {id="query"}
@@ -333,9 +333,9 @@ speaker-time，不使用 collar；重叠说话按同时活跃的 speaker 数量�
 
 ## AudioDataset {id="audio-dataset"}
 
-[`AudioDataset`](/asr/api#audio-dataset) 是公开的数据集抽象。它保存
+[`AudioDataset`](/docs/audio/api#audio-dataset) 是公开的数据集抽象。它保存
 `name`、`version` 和 `license` 三个只读身份字段，并通过 `.train`、`.val`、
-`.test` 暴露三个可选且相互独立的 [`AudioDB`](/asr/api#audio-db)。数据集
+`.test` 暴露三个可选且相互独立的 [`AudioDB`](/docs/audio/api#audio-db)。数据集
 切分由数据库文件决定，不再使用 `split` 字段，也不需要在数据库 metadata 中重复
 保存数据集身份。
 

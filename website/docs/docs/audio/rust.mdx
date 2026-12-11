@@ -1,6 +1,6 @@
 ---
 title: Rust API
-section: asr
+section: audio
 menu:
   - ['AudioSource', 'audio-source']
   - ['AudioInfo', 'audio-info']
@@ -119,6 +119,31 @@ kind。`load()` 解码为完整 [`Audio`](#audio)，`stream()` 创建逐块解�
 | `load_with_id(id)`                      | `anyhow::Result<Audio>`               | 完整加载并指定文档 ID。  |
 | `stream(chunk_size_ms)`                 | `anyhow::Result<AudioStream>`         | 创建流并自动生成 ID。    |
 | `stream_with_id(id, chunk_size_ms)`     | `anyhow::Result<AudioStream>`         | 创建流并指定文档 ID。    |
+| `stream_with(chunk_size_ms, sample_rate, mono)` | `anyhow::Result<AudioStream>` | 创建流并指定输出格式。 |
+| `stream_with_options(options)` | `anyhow::Result<AudioStream>` | 同时设置 ID、分块时长和输出格式。 |
+
+`StreamOptions::default()` 与 Python 的 `source.stream()` 一样：每块目标时长
+为 100 ms，自动生成 ID，保留源采样率和声道。可以一次覆盖这些设置：
+
+> ```rust
+> use osc_data::audio::{AudioSource, StreamOptions};
+>
+> fn main() -> anyhow::Result<()> {
+>     let source = AudioSource::from_pcm_s16le(vec![0; 7_200], 8_000, 2);
+>     let mut stream = source.stream_with_options(StreamOptions {
+>         id: Some("example-001".into()),
+>         chunk_size_ms: 80,
+>         sample_rate: Some(16_000),
+>         mono: Some(true),
+>     })?;
+>     for chunk in &mut stream {
+>         println!("{} ms", chunk?.offset_ms);
+>     }
+>     let audio = stream.into_audio()?;
+>     assert_eq!(audio.id, "example-001");
+>     Ok(())
+> }
+> ```
 
 异步完整加载使用 `source.aload().await`。Rust 的 `AudioStream` 实现标准
 `Iterator`；需要异步调度时可以在调用侧放入阻塞任务。
@@ -340,10 +365,14 @@ timeline 字段通过方法访问，以维持声道、duration 和 audio ID 约�
 
 ## Audio::from_\* {id="audio-from",tag="associated functions"}
 
-直接从常见输入完整加载 Audio，不需要先显式创建 AudioSource。
+以下方法完整解码并缓存波形。已有 `AudioSource` 时，Rust 与 Python 的
+`from_source` / `afrom_source` 都会等到解码完成才返回。Rust 中需要指定 ID
+时，使用 `source.load_with_id(id)`。
 
 | Method | Description |
 | --- | --- |
+| `from_source(source)` | 从现有来源完整加载。 |
+| `afrom_source(source).await` | 从现有来源异步完整加载。 |
 | `from_path(path)` | 从本地文件加载。 |
 | `from_url(url)` | 从 URL 加载。 |
 | `from_modelscope(repo_id, file_path, revision)` | 下载并加载 ModelScope 数据集文件。 |
@@ -354,7 +383,10 @@ timeline 字段通过方法访问，以维持声道、duration 和 audio ID 约�
 ## Audio::with_id {id="audio-with-id",tag="associated function"}
 
 使用给定 ID 和来源创建记录。构造时探测来源并自动创建各声道 timeline；需要自动 ID
-时使用 `Audio::new(source)`。
+时使用 `Audio::probe_source(source)`，异步使用 `Audio::aprobe_source(source).await`。
+`Audio::new(source)` 仍保留探测行为。若旧代码依赖 `from_source` /
+`afrom_source` 延迟解码，改用上述探测入口；只需要格式和时长时，直接调用
+`source.probe()` / `source.aprobe().await` 即可。
 
 > #### Example
 >
@@ -512,7 +544,7 @@ Timeline 的标注写入口。默认写入 reference（相当于 `is_reference=t
 `source`）。写入 prediction 时使用 [`annotate_with`](#timeline-annotate-with)，传入
 `is_reference=false` 和非空 `source`。`event` 接受 [`AudioEvent`](#audio-event) 或派生
 的 [`Speech`](#speech)。内容完全相同会返回已有事件。完整规则见
-[标注校验规范](/asr/annotations#validation)。
+[标注校验规范](/docs/audio/annotations#validation)。
 
 > #### Example
 >

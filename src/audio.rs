@@ -18,7 +18,7 @@ pub use chunk::AudioChunk;
 pub use document::{
     Audio, AudioChannelError, AudioStream, AudioTimelineError, AudioValidationError,
 };
-pub use source::{AudioChannel, AudioEncoding, AudioFormat, AudioInfo, AudioSource};
+pub use source::{AudioChannel, AudioEncoding, AudioFormat, AudioInfo, AudioSource, StreamOptions};
 pub use waveform::{AudioError, Waveform};
 
 /// Python 加载路径上的可选重采样与转单声道。

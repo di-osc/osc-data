@@ -1,7 +1,7 @@
 import { createPagefindClient } from './pagefind'
 
 const rawPageResult = {
-    url: '/asr/annotations.html',
+    url: '/docs/audio/annotations.html',
     meta: {
         title: '时间轴与标注',
     },
@@ -9,7 +9,7 @@ const rawPageResult = {
     sub_results: [{
         title: 'Annotation 类型',
         anchor: { id: 'annotation-types' },
-        url: '/asr/annotations.html#annotation-types',
+        url: '/docs/audio/annotations.html#annotation-types',
         excerpt: '常用的 <mark>标注</mark> 类型',
     }],
 }
@@ -49,8 +49,8 @@ test('normalizes heading sub-results into stable search objects', async () => {
     }))
 
     await expect(client.search('标注')).resolves.toEqual([{
-        id: '/asr/annotations/#annotation-types',
-        url: '/asr/annotations/#annotation-types',
+        id: '/docs/audio/annotations/#annotation-types',
+        url: '/docs/audio/annotations/#annotation-types',
         title: '时间轴与标注',
         section: 'Annotation 类型',
         excerpt: '常用的 <mark>标注</mark> 类型',
@@ -63,10 +63,10 @@ test('maps static paths to the project site without duplicating its base path', 
         search: async () => ({
             results: [{
                 data: async () => ({
-                    url: '/asr/annotations/index.html',
+                    url: '/docs/audio/annotations/index.html',
                     sub_results: [
-                        { url: '/asr/annotations/index.html#validation' },
-                        { url: '/osc-data/asr/annotations/?view=compact#evaluation' },
+                        { url: '/docs/audio/annotations/index.html#validation' },
+                        { url: '/osc-data/docs/audio/annotations/?view=compact#evaluation' },
                     ],
                 }),
             }],
@@ -75,8 +75,8 @@ test('maps static paths to the project site without duplicating its base path', 
 
     const results = await client.search('annotation')
     expect(results.map(({ url }) => url)).toEqual([
-        '/osc-data/asr/annotations/#validation',
-        '/osc-data/asr/annotations/?view=compact#evaluation',
+        '/osc-data/docs/audio/annotations/#validation',
+        '/osc-data/docs/audio/annotations/?view=compact#evaluation',
     ])
 })
 
@@ -90,7 +90,7 @@ test('normalizes an h1 sub-result as a page result', async () => {
                     sub_results: [{
                         title: '时间轴与标注',
                         anchor: { element: 'h1', id: 'timeline-and-annotations' },
-                        url: '/asr/annotations.html#timeline-and-annotations',
+                        url: '/docs/audio/annotations.html#timeline-and-annotations',
                         excerpt: '使用 <mark>时间轴</mark> 管理标注',
                     }],
                 }),
@@ -99,8 +99,8 @@ test('normalizes an h1 sub-result as a page result', async () => {
     }))
 
     await expect(client.search('时间轴')).resolves.toEqual([{
-        id: '/asr/annotations/',
-        url: '/asr/annotations/',
+        id: '/docs/audio/annotations/',
+        url: '/docs/audio/annotations/',
         title: '时间轴与标注',
         section: null,
         excerpt: '使用 <mark>时间轴</mark> 管理标注',
@@ -118,7 +118,7 @@ test('removes html only before URL endings, anchors, and query delimiters', asyn
                 score: 2,
                 data: async () => ({
                     ...rawPageResult,
-                    url: '/asr/annotations.html?view=compact',
+                    url: '/docs/audio/annotations.html?view=compact',
                     sub_results: [],
                 }),
             }],
@@ -126,15 +126,15 @@ test('removes html only before URL endings, anchors, and query delimiters', asyn
     }))
 
     await expect(client.search('annotations')).resolves.toEqual([{
-        id: '/asr/annotations/',
-        url: '/asr/annotations/',
+        id: '/docs/audio/annotations/',
+        url: '/docs/audio/annotations/',
         title: '时间轴与标注',
         section: null,
         excerpt: '使用 <mark>时间轴</mark> 管理标注',
         score: 1,
     }, {
-        id: '/asr/annotations/?view=compact',
-        url: '/asr/annotations/?view=compact',
+        id: '/docs/audio/annotations/?view=compact',
+        url: '/docs/audio/annotations/?view=compact',
         title: '时间轴与标注',
         section: null,
         excerpt: '使用 <mark>时间轴</mark> 管理标注',
@@ -154,7 +154,7 @@ test('skips malformed pages and uses the clean URL as fallback title', async () 
             }, {
                 score: 2,
                 data: async () => ({
-                    url: '/asr/fallback.html',
+                    url: '/docs/audio/fallback.html',
                     excerpt: 'Fallback excerpt',
                 }),
             }],
@@ -162,9 +162,9 @@ test('skips malformed pages and uses the clean URL as fallback title', async () 
     }))
 
     await expect(client.search('fallback')).resolves.toEqual([{
-        id: '/asr/fallback/',
-        url: '/asr/fallback/',
-        title: '/asr/fallback/',
+        id: '/docs/audio/fallback/',
+        url: '/docs/audio/fallback/',
+        title: '/docs/audio/fallback/',
         section: null,
         excerpt: 'Fallback excerpt',
         score: 2,
@@ -180,12 +180,12 @@ test('labels page-level sub-results without anchors separately from headings', a
                     ...rawPageResult,
                     sub_results: [{
                         title: '时间轴与标注',
-                        url: '/asr/annotations.html',
+                        url: '/docs/audio/annotations.html',
                         excerpt: '匹配前言中的 <mark>标注</mark>',
                     }, {
                         title: 'Annotation 类型',
                         anchor: { id: 'annotation-types' },
-                        url: '/asr/annotations.html#annotation-types',
+                        url: '/docs/audio/annotations.html#annotation-types',
                         excerpt: '常用的 <mark>标注</mark> 类型',
                     }, null, undefined, 'Unexpected value', {
                         title: 'Missing URL',
@@ -197,7 +197,7 @@ test('labels page-level sub-results without anchors separately from headings', a
                     }, {
                         title: 'Second valid heading',
                         anchor: { id: 'valid-heading' },
-                        url: '/asr/annotations.html#valid-heading',
+                        url: '/docs/audio/annotations.html#valid-heading',
                         excerpt: 'Another <mark>标注</mark> result',
                     }],
                 }),
@@ -206,22 +206,22 @@ test('labels page-level sub-results without anchors separately from headings', a
     }))
 
     await expect(client.search('标注')).resolves.toEqual([{
-        id: '/asr/annotations/',
-        url: '/asr/annotations/',
+        id: '/docs/audio/annotations/',
+        url: '/docs/audio/annotations/',
         title: '时间轴与标注',
         section: null,
         excerpt: '匹配前言中的 <mark>标注</mark>',
         score: 8,
     }, {
-        id: '/asr/annotations/#annotation-types',
-        url: '/asr/annotations/#annotation-types',
+        id: '/docs/audio/annotations/#annotation-types',
+        url: '/docs/audio/annotations/#annotation-types',
         title: '时间轴与标注',
         section: 'Annotation 类型',
         excerpt: '常用的 <mark>标注</mark> 类型',
         score: 8,
     }, {
-        id: '/asr/annotations/#valid-heading',
-        url: '/asr/annotations/#valid-heading',
+        id: '/docs/audio/annotations/#valid-heading',
+        url: '/docs/audio/annotations/#valid-heading',
         title: '时间轴与标注',
         section: 'Second valid heading',
         excerpt: 'Another <mark>标注</mark> result',

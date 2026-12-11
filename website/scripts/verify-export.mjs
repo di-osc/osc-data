@@ -9,7 +9,8 @@ const out = new URL('../out/', import.meta.url)
 const read = path => readFile(new URL(path, out), 'utf8')
 const expectedRoutes = [
     '/', '/docs/text/', '/docs/image/', '/docs/audio/', '/docs/video/',
-    '/asr/', '/asr/audio/', '/asr/annotations/', '/asr/database/', '/asr/api/', '/asr/rust/',
+    '/docs/audio/streaming/', '/docs/audio/annotations/', '/docs/audio/database/',
+    '/docs/audio/api/', '/docs/audio/rust/',
 ]
 const absolute = path => new URL(`${basePath}${path}`, siteUrl).href
 
@@ -31,12 +32,22 @@ const pages = new Map(await Promise.all(expectedRoutes.map(async route =>
     [route, await read(`${route.slice(1)}index.html`)]
 )))
 const landing = pages.get('/')
-for (const route of ['/docs/text/', '/docs/image/', '/docs/audio/', '/docs/video/', '/asr/']) {
+const primaryNav = landing.match(/<nav\b[^>]*aria-label="文档导航"[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? ''
+assert.ok(primaryNav, 'Missing primary documentation navigation')
+assert.doesNotMatch(primaryNav, /<select\b/, 'Primary navigation must use visible links')
+for (const route of ['/docs/text/', '/docs/image/', '/docs/audio/', '/docs/video/']) {
     assert.ok(landing.includes(`href="${basePath}${route}"`), `Missing landing link to ${route}`)
+    assert.ok(primaryNav.includes(`href="${basePath}${route}"`), `Missing primary navigation link to ${route}`)
 }
 assert.ok(landing.includes(`href="${basePath}/manifest.webmanifest"`))
 assert.ok(landing.includes(`src="${basePath}/_next/`))
-assert.ok(pages.get('/asr/').includes(`src="${basePath}/assets/asr-architecture.svg"`))
+const audio = pages.get('/docs/audio/')
+for (const route of expectedRoutes.filter(route => route.startsWith('/docs/audio/') && route !== '/docs/audio/')) {
+    assert.ok(audio.includes(`href="${basePath}${route}"`), `Missing audio guide link to ${route}`)
+}
+assert.ok(audio.includes(`src="${basePath}/assets/asr-architecture.svg"`))
+assert.ok(audio.includes('<summary>本页目录</summary>'))
+assert.ok(pages.get('/docs/audio/api/').includes('href="#audio"'))
 assert.ok((await read('404.html')).includes(`href="${basePath}/"`))
 const buildId = landing.match(/"buildId":"([^"]+)"/)?.[1]
 assert.ok(buildId, 'Missing Next.js build ID')
@@ -74,6 +85,7 @@ let index
 try {
     const origin = `http://127.0.0.1:${server.address().port}`
     const servedUrl = path => `${origin}${basePath}${path}`
+    assert.equal((await fetch(servedUrl('/asr/'))).status, 404, 'Legacy standalone ASR page is still exported')
     for (const [route, html] of pages) {
         const response = await fetch(servedUrl(route))
         assert.equal(response.status, 200, `Missing static route ${route}`)
@@ -97,7 +109,11 @@ try {
     const { createInstance } = await import(new URL('pagefind/pagefind.js', out))
     index = createInstance({ basePath: servedUrl('/pagefind/'), baseUrl: `${basePath}/` })
     const client = createPagefindClient(async () => index, basePath)
-    for (const [query, route] of [['TextStreamSentencizer', '/docs/text/'], ['AudioSource', '/asr/']]) {
+    for (const [query, route] of [
+        ['TextStreamSentencizer', '/docs/text/'],
+        ['AudioSource', '/docs/audio/'],
+        ['Timeline', '/docs/audio/annotations/'],
+    ]) {
         const results = await client.search(query)
         const result = results.find(({ url }) => url.split('#')[0] === `${basePath}${route}`)
         assert.ok(result, `No result for "${query}" at ${route}: ${JSON.stringify(results.map(r => r.url))}`)

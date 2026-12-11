@@ -1,7 +1,7 @@
 ---
 title: 标注
 teaser: 创建 Audio，并使用 Timeline 表达参考标注与模型预测
-section: asr
+section: audio
 menu:
   - ['音频', 'document']
   - ['时间轴', 'timeline']
@@ -9,13 +9,13 @@ menu:
   - ['便捷方法', 'helpers']
 ---
 
-标注以 [`Audio`](/asr/api#audio) 为文档边界，以[`Timeline`](/asr/api#timeline) 表达一个声道上的时间范围，并把参考真值与模型预测分别保存。音频样本负责“听到什么”，标注结构负责“在什么时间发生了什么”。
+标注以 [`Audio`](/docs/audio/api#audio) 为文档边界，以[`Timeline`](/docs/audio/api#timeline) 表达一个声道上的时间范围，并把参考真值与模型预测分别保存。音频样本负责“听到什么”，标注结构负责“在什么时间发生了什么”。
 右侧 Example 按页面顺序连续执行，后面的示例会直接使用前面创建的变量。
 
 ## 音频 {id="document"}
 
-[`Audio`](/asr/api#audio) 是音频、时间轴与标注的共同所有者。它把原始
-[`AudioSource`](/asr/api#audio-source)、`info`、文档 ID、业务元数据、运行时
+[`Audio`](/docs/audio/api#audio) 是音频、时间轴与标注的共同所有者。它把原始
+[`AudioSource`](/docs/audio/api#audio-source)、`info`、文档 ID、业务元数据、运行时
 波形和多个声道 timeline 组织为一个对象。
 
 > #### Python Example
@@ -60,7 +60,7 @@ menu:
 
 ## 时间轴 {id="timeline"}
 
-每个 [`Timeline`](/asr/api#timeline) 对应一个声道，并共享整条文档的
+每个 [`Timeline`](/docs/audio/api#timeline) 对应一个声道，并共享整条文档的
 duration。 annotation 的所有时间范围都相对于所属 timeline 的起点。
 
 > #### Python Example
@@ -105,7 +105,7 @@ duration。 annotation 的所有时间范围都相对于所属 timeline 的起�
 
 ### 卡片渲染 {id="rendering"}
 
-[`Timeline`](/asr/api#timeline) 可以直接展示成一张卡片：终端里打印
+[`Timeline`](/docs/audio/api#timeline) 可以直接展示成一张卡片：终端里打印
 `terminal_view()`，Jupyter 中由 `_repr_html_` 画出 HTML 卡片。Rust 通过
 `Display`（`println!("{timeline}")`）或 `terminal_view()` 输出，Python 则是
 `str(timeline)` 和 notebook 的富文本输出。
@@ -121,13 +121,13 @@ duration。 annotation 的所有时间范围都相对于所属 timeline 的起�
 ## 标注 {id="annotations"}
 
 `AudioEvent` 是时间轴上的基本记录：一个时间范围加一段语义。基类
-[`AudioEvent`](/asr/api#audio-event) 用 `name` 表达音乐、噪声、静音等非语音事件；
-语音是派生事件 [`Speech`](/asr/api#speech)，名字固定为 `speech`，并额外携带
+[`AudioEvent`](/docs/audio/api#audio-event) 用 `name` 表达音乐、噪声、静音等非语音事件；
+语音是派生事件 [`Speech`](/docs/audio/api#speech)，名字固定为 `speech`，并额外携带
 语种、说话人和转写。
 
-置信度属于具体事件：基类事件、[`Speech`](/asr/api#speech)、
-[`Transcription`](/asr/api#transcription)、[`Sentence`](/asr/api#sentence)
-和 [`Token`](/asr/api#token) 各自保存各自语义下的 `confidence`，互不覆盖。
+置信度属于具体事件：基类事件、[`Speech`](/docs/audio/api#speech)、
+[`Transcription`](/docs/audio/api#transcription)、[`Sentence`](/docs/audio/api#sentence)
+和 [`Token`](/docs/audio/api#token) 各自保存各自语义下的 `confidence`，互不覆盖。
 
 > #### Python Example
 >
@@ -192,24 +192,24 @@ prediction 可以来自不同模型，例如说话人分离使用 `"diarization-
 | AudioEvent | `AudioEvent` | 基类事件，如音乐、噪声、静音     |
 | Speech     | `Speech`     | 派生语音，携带语种、说话人和转写 |
 
-语音直接传 [`Speech`](/asr/api#speech)，其他事件传
-[`AudioEvent`](/asr/api#audio-event)。`annotate()` 返回写入后的事件，可以读取
+语音直接传 [`Speech`](/docs/audio/api#speech)，其他事件传
+[`AudioEvent`](/docs/audio/api#audio-event)。`annotate()` 返回写入后的事件，可以读取
 `id`、`name`、`start_ms`、`end_ms`、`source` 和 `confidence`。取某个声道的波形用
 `timeline.as_waveform()`，播放某个时间范围用 `timeline.display(start_ms, end_ms)`；
 事件本身不再单独提供 `as_waveform()` 或 `display()`。
 
 ### 说话人、转写与 Token {id="payloads"}
 
-[`Speech`](/asr/api#speech) 是语音事件，集中承载语种 `language`、说话人
+[`Speech`](/docs/audio/api#speech) 是语音事件，集中承载语种 `language`、说话人
 `speaker` 和转写 `transcription`。语种只在语音上标注，不挂在基类事件或转写上。
 
-[`Speaker`](/asr/api#speaker) 包含 `name` 和可选的 `gender`（`male` /
+[`Speaker`](/docs/audio/api#speaker) 包含 `name` 和可选的 `gender`（`male` /
 `female` / `unknown`）。一段语音最多一个说话人；两人同时说话时写成两段可重叠的
 语音。
 
-[`Transcription`](/asr/api#transcription) 包含 `text`、`sentences` 和
-`confidence`。全文 `text` 是最小内容；句级 [`Sentence`](/asr/api#sentence)
-和句内 [`Token`](/asr/api#token) 都是可选切分。Token 可以携带文本、绝对起止
+[`Transcription`](/docs/audio/api#transcription) 包含 `text`、`sentences` 和
+`confidence`。全文 `text` 是最小内容；句级 [`Sentence`](/docs/audio/api#sentence)
+和句内 [`Token`](/docs/audio/api#token) 都是可选切分。Token 可以携带文本、绝对起止
 时间和置信度，并且必须落在所属句子内。
 
 `AudioEvent` 是扁平对象（`name`、`start_ms`、`end_ms`、`source`、`confidence`）；
@@ -232,7 +232,7 @@ prediction 可以来自不同模型，例如说话人分离使用 `"diarization-
 ### 完整校验规范 {id="validation"}
 
 下面的规则是事件的完整有效性标准。重叠校验以单个声道的
-[`Timeline`](/asr/api#timeline) 为边界：不同声道、reference 与 prediction
+[`Timeline`](/docs/audio/api#timeline) 为边界：不同声道、reference 与 prediction
 彼此独立，可以互相重叠。
 
 #### 当前状态与删除
@@ -252,8 +252,8 @@ prediction 可以来自不同模型，例如说话人分离使用 `"diarization-
   `TimeRange` 时应遵守同一标准；`Audio::validate()` 会检查事件是否超出 timeline
   结束位置。
 - Python 中 Token 的 `start_ms` 和 `end_ms` 必须同时提供或同时省略。带范围的
-  Token 必须完全位于所属 [`Sentence`](/asr/api#sentence) 内，句子必须完全
-  位于所属 [`Speech`](/asr/api#speech) 内。
+  Token 必须完全位于所属 [`Sentence`](/docs/audio/api#sentence) 内，句子必须完全
+  位于所属 [`Speech`](/docs/audio/api#speech) 内。
 
 #### Reference 与 Prediction 来源
 
@@ -310,7 +310,7 @@ Rust 的 `reference` 和 `prediction` 是公开 `Vec`，可以绕过 `annotate()
 
 ### 评测 {id="evaluation"}
 
-[`Timeline.eval()`](/asr/api#timeline-eval) 比较 reference 与 prediction。
+[`Timeline.eval()`](/docs/audio/api#timeline-eval) 比较 reference 与 prediction。
 不传参数时会自动发现所有可评测 source；也可以分别通过 `transcription` 和
 `activity` 限定一个或多个来源。
 
@@ -486,7 +486,7 @@ Activity 评测只使用 `annotate()` 写入的事件，不会从转写或说话
 
 #### 数据集评测
 
-[`evaluate_dataset()`](/asr/api#evaluate-dataset) 接受一组 Audio。数据库
+[`evaluate_dataset()`](/docs/audio/api#evaluate-dataset) 接受一组 Audio。数据库
 评测按任务使用 `AudioDB.eval_transcription()`、`AudioDB.eval_activity()` 和
 `AudioDB.eval_speaker()`，并自动分页读取所有匹配记录：
 
@@ -579,7 +579,7 @@ Timeline 提供组合转写、按来源查询和批量维护等便捷方法，�
 token、语种和说话人都从事件上读取。
 
 `reference_transcript` 和 `prediction_transcript(source)` 会把带转写的 `Speech`
-按开始时间组合为 [`Transcript`](/asr/api#transcript)，语种取第一段带转写的语
+按开始时间组合为 [`Transcript`](/docs/audio/api#transcript)，语种取第一段带转写的语
 音。基类事件没有文字，不参与组合。
 
 Prediction 的 `prediction_transcript()` 必须指定 source，防止混合不同模型的输出。

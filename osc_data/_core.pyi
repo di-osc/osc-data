@@ -214,12 +214,21 @@ class AudioSource:
             >>> from osc_data.audio import AudioSource
             >>> audio = AudioSource.from_pcm(b"\0\0", 16000).load(id="sample")
         """
-    def stream(self, chunk_size_ms: int = 100, *, id: str | None = None) -> AudioStream:
+    def stream(
+        self,
+        chunk_size_ms: int = 100,
+        *,
+        id: str | None = None,
+        sample_rate: int | None = None,
+        mono: bool | None = None,
+    ) -> AudioStream:
         """创建 timeline 随 AudioChunk 迭代增长的 AudioStream。
 
         Args:
             chunk_size_ms: 每个 chunk 的目标时长。
             id: 可选的文档 ID。
+            sample_rate: 可选的输出采样率，默认保留源采样率。
+            mono: 为 True 时混合为单声道，默认保留源声道。
 
         Returns:
             可同步或异步迭代的 AudioStream。
@@ -704,7 +713,12 @@ class AudioStream:
     """与 Audio 平级、随 chunk 迭代持续增长的流式音频文档。"""
     @staticmethod
     def from_path(
-        path: str | PathLike[str], chunk_size_ms: int = 100, *, id: str | None = None
+        path: str | PathLike[str],
+        chunk_size_ms: int = 100,
+        *,
+        id: str | None = None,
+        sample_rate: int | None = None,
+        mono: bool | None = None,
     ) -> AudioStream:
         """从本地文件创建流。
 
@@ -712,6 +726,8 @@ class AudioStream:
             path: 文件路径。
             chunk_size_ms: chunk 目标时长。
             id: 可选的文档 ID。
+            sample_rate: 可选的输出采样率，默认保留源采样率。
+            mono: 为 True 时混合为单声道，默认保留源声道。
 
         Returns:
             新的 AudioStream。
@@ -721,7 +737,12 @@ class AudioStream:
         """
     @staticmethod
     def from_url(
-        url: str, chunk_size_ms: int = 100, *, id: str | None = None
+        url: str,
+        chunk_size_ms: int = 100,
+        *,
+        id: str | None = None,
+        sample_rate: int | None = None,
+        mono: bool | None = None,
     ) -> AudioStream:
         """从 URL 创建流。
 
@@ -729,6 +750,8 @@ class AudioStream:
             url: 音频 URL。
             chunk_size_ms: chunk 目标时长。
             id: 可选的文档 ID。
+            sample_rate: 可选的输出采样率，默认保留源采样率。
+            mono: 为 True 时混合为单声道，默认保留源声道。
 
         Returns:
             新的 AudioStream。
@@ -744,6 +767,8 @@ class AudioStream:
         *,
         revision: str | None = None,
         id: str | None = None,
+        sample_rate: int | None = None,
+        mono: bool | None = None,
     ) -> AudioStream:
         """下载 ModelScope 数据集中的单个音频文件并创建流。
 
@@ -753,6 +778,8 @@ class AudioStream:
             chunk_size_ms: chunk 目标时长。
             revision: 可选仓库 revision，默认 master。
             id: 可选的文档 ID。
+            sample_rate: 可选的输出采样率，默认保留源采样率。
+            mono: 为 True 时混合为单声道，默认保留源声道。
 
         Returns:
             新的 AudioStream。
@@ -766,7 +793,12 @@ class AudioStream:
         """
     @staticmethod
     def from_bytes(
-        data: bytes, chunk_size_ms: int = 100, *, id: str | None = None
+        data: bytes,
+        chunk_size_ms: int = 100,
+        *,
+        id: str | None = None,
+        sample_rate: int | None = None,
+        mono: bool | None = None,
     ) -> AudioStream:
         """从编码音频字节创建流。
 
@@ -774,6 +806,8 @@ class AudioStream:
             data: 编码音频字节。
             chunk_size_ms: chunk 目标时长。
             id: 可选的文档 ID。
+            sample_rate: 可选的输出采样率，默认保留源采样率。
+            mono: 为 True 时混合为单声道，默认保留源声道。
 
         Returns:
             新的 AudioStream。
@@ -783,7 +817,12 @@ class AudioStream:
         """
     @staticmethod
     def from_base64(
-        data: str, chunk_size_ms: int = 100, *, id: str | None = None
+        data: str,
+        chunk_size_ms: int = 100,
+        *,
+        id: str | None = None,
+        sample_rate: int | None = None,
+        mono: bool | None = None,
     ) -> AudioStream:
         """从 base64 编码音频创建流。
 
@@ -791,6 +830,8 @@ class AudioStream:
             data: base64 字符串。
             chunk_size_ms: chunk 目标时长。
             id: 可选的文档 ID。
+            sample_rate: 可选的输出采样率，默认保留源采样率。
+            mono: 为 True 时混合为单声道，默认保留源声道。
 
         Returns:
             新的 AudioStream。
@@ -806,15 +847,19 @@ class AudioStream:
         chunk_size_ms: int = 100,
         *,
         id: str | None = None,
+        target_sample_rate: int | None = None,
+        mono: bool | None = None,
     ) -> AudioStream:
         """从 PCM S16LE 字节创建流。
 
         Args:
             data: PCM S16LE 字节。
-            sample_rate: 采样率。
+            sample_rate: 源采样率。
             channels: 声道数。
             chunk_size_ms: chunk 目标时长。
             id: 可选的文档 ID。
+            target_sample_rate: 可选的输出采样率，默认保留源采样率。
+            mono: 为 True 时混合为单声道，默认保留源声道。
 
         Returns:
             新的 AudioStream。

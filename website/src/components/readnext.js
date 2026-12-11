@@ -11,7 +11,7 @@ export default function ReadNext({ title, to }) {
     return (
         <Link to={to} noLinkLayout className={classes.root}>
             <span>
-                <Label>Read next</Label>
+                <Label>下一篇</Label>
                 {title}
             </span>
             <span className={classes.icon}>

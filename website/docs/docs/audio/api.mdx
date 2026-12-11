@@ -1,6 +1,6 @@
 ---
 title: Python API
-section: asr
+section: audio
 menu:
   - ['AudioSource', 'audio-source']
   - ['AudioInfo', 'audio-info']
@@ -822,7 +822,7 @@ prediction speaker label 做最佳一一映射，因此 `alice/bob` 与
 Reference 事件的 `source` 始终为 `None`。相同 `name` 的非语音事件不得重叠；两段语音
 只有在双方都有说话人且名字不同时才允许重叠；时间范围采用 `[start_ms, end_ms)`，首尾
 相接不算重叠。完整规则见
-[标注校验规范](/asr/annotations#validation)。
+[标注校验规范](/docs/audio/annotations#validation)。
 
 > #### Example
 >
@@ -851,7 +851,7 @@ Reference 事件的 `source` 始终为 `None`。相同 `name` 的非语音事件
 [`Speech`](#speech)。每条预测事件的 `source` 都非空。每个 `source` 独立应用与
 reference 相同的事件重叠规则；不同 `source` 之间可以重叠。`source` 区分大小写且不会
 自动去除首尾空白。完整规则见
-[标注校验规范](/asr/annotations#validation)。
+[标注校验规范](/docs/audio/annotations#validation)。
 
 > #### Example
 >
@@ -1340,7 +1340,7 @@ prediction source 中不得重叠。
 `name` 等于 `repo_id`，`version` 等于实际 revision，`license` 从同一 revision
 的可选 `README.md` YAML front matter 读取。整仓下载失败或已有切分的数据库格式
 无效时抛出 `AsrDataError`；repo_id、revision 或 license front matter 无效时抛出
-`ValueError`。缓存布局见[数据库指南](/asr/database#audio-dataset)。
+`ValueError`。缓存布局见[数据库指南](/docs/audio/database#audio-dataset)。
 
 ## AudioDataset properties and protocol {id="audio-dataset-protocol",tag="properties"}
 

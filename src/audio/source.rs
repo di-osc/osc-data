@@ -13,6 +13,30 @@ use serde::{Deserialize, Serialize};
 use super::{Waveform, decode, local_path_from_urlish, waveform};
 use crate::audio::document::{Audio, AudioStream, new_audio_id};
 
+/// [`AudioSource::stream_with_options`] 的配置；默认每块 100 ms，保留源格式。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamOptions {
+    /// 文档 ID；`None` 表示自动生成。
+    pub id: Option<String>,
+    /// 每块的目标时长（毫秒），必须大于 0。
+    pub chunk_size_ms: u64,
+    /// 输出采样率（Hz）；`None` 表示保留源采样率。
+    pub sample_rate: Option<u32>,
+    /// `Some(true)` 表示混合为单声道；否则保留源声道。
+    pub mono: Option<bool>,
+}
+
+impl Default for StreamOptions {
+    fn default() -> Self {
+        Self {
+            id: None,
+            chunk_size_ms: 100,
+            sample_rate: None,
+            mono: None,
+        }
+    }
+}
+
 /// 时间轴和声道选择使用的声道标识。
 ///
 /// `Left` / `Right` 是 0 / 1 的规范名称；更大的下标用 [`AudioChannel::Channel`]。
@@ -309,7 +333,12 @@ impl AudioSource {
         sample_rate: Option<u32>,
         mono: Option<bool>,
     ) -> anyhow::Result<AudioStream> {
-        self.open_stream(new_audio_id(), chunk_size_ms, sample_rate, mono)
+        self.stream_with_options(StreamOptions {
+            id: None,
+            chunk_size_ms,
+            sample_rate,
+            mono,
+        })
     }
 
     /// 创建指定 ID 的 [`AudioStream`]。
@@ -324,24 +353,50 @@ impl AudioSource {
         audio_id: impl Into<String>,
         chunk_size_ms: u64,
     ) -> anyhow::Result<AudioStream> {
-        self.open_stream(audio_id, chunk_size_ms, None, None)
+        self.stream_with_options(StreamOptions {
+            id: Some(audio_id.into()),
+            chunk_size_ms,
+            ..StreamOptions::default()
+        })
     }
 
-    /// 探测并构造文档流，把输出格式变换传给 PCM 生产器。
+    /// 通过 `options` 同时指定文档 ID、分块时长、输出采样率和单声道混合。
+    ///
+    /// 返回从零时长开始、随迭代增长的 [`AudioStream`]。
     ///
     /// # Errors
     ///
-    /// 探测失败、目标采样率为 0，或无法创建上游生产器时返回错误。
-    fn open_stream(
-        &self,
-        audio_id: impl Into<String>,
-        chunk_size_ms: u64,
-        sample_rate: Option<u32>,
-        mono: Option<bool>,
-    ) -> anyhow::Result<AudioStream> {
+    /// 探测失败、采样率或分块时长无效，或无法创建解码器时返回错误。
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use osc_data::audio::{AudioSource, StreamOptions};
+    ///
+    /// let source = AudioSource::from_pcm_s16le(vec![0; 3_200], 8_000, 2);
+    /// let mut stream = source.stream_with_options(StreamOptions {
+    ///     id: Some("clip".into()),
+    ///     sample_rate: Some(16_000),
+    ///     mono: Some(true),
+    ///     ..StreamOptions::default()
+    /// })?;
+    /// let chunk = stream.next().expect("first chunk")?;
+    /// assert_eq!(chunk.offset_ms, 0);
+    /// # Ok::<(), anyhow::Error>(())
+    /// ```
+    pub fn stream_with_options(&self, options: StreamOptions) -> anyhow::Result<AudioStream> {
+        let StreamOptions {
+            id,
+            chunk_size_ms,
+            sample_rate,
+            mono,
+        } = options;
+        if chunk_size_ms == 0 {
+            anyhow::bail!("chunk_size_ms must be greater than zero");
+        }
         let info = crate::audio::stream_output_info(self.probe()?, sample_rate, mono)?;
         AudioStream::new(
-            audio_id,
+            id.unwrap_or_else(new_audio_id),
             self.clone(),
             info,
             chunk_size_ms,

@@ -26,8 +26,8 @@ export function github(filepath, branch = DEFAULT_BRANCH) {
  * @param {boolean} [isIndex] - Whether the page is an index, e.g. /api/index.mdx
  * @param {string} [branch] - Optional branch on GitHub. Defaults to main.
  * @returns {string} - URL to the MDX source in the website directory.
- * @example getCurrentSource('/asr', true)
- * // https://github.com/di-osc/osc-data/blob/main/website/docs/asr/index.mdx
+ * @example getCurrentSource('/docs/audio', true)
+ * // https://github.com/di-osc/osc-data/blob/main/website/docs/docs/audio/index.mdx
  */
 export function getCurrentSource(slug, isIndex = false, branch = DEFAULT_BRANCH) {
     const ext = isIndex ? '/index.mdx' : '.mdx'

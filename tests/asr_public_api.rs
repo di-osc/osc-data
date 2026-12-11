@@ -9,7 +9,7 @@ use osc_data::annotation::{
 use osc_data::audio::{self, decode};
 use osc_data::audio::{
     Audio, AudioChannel, AudioChunk, AudioEncoding, AudioError, AudioFormat, AudioInfo,
-    AudioSource, AudioStream, StreamingResampler, Waveform,
+    AudioSource, AudioStream, StreamOptions, StreamingResampler, Waveform,
 };
 use osc_data::audio_db::{
     AudioDataset, AudioDatasetError, AudioDb, AudioDbError, AudioDbInfo, AudioDbMode, AudioQuery,
@@ -137,6 +137,73 @@ fn audio_stream_grows_timelines_and_converts_without_redecoding() {
         audio.as_waveform().expect("cached waveform").frame_count(),
         1_000
     );
+}
+
+#[test]
+fn audio_from_source_caches_waveform_but_probe_source_does_not() -> anyhow::Result<()> {
+    let path = std::env::temp_dir().join(format!("osc-data-{}.wav", uuid::Uuid::new_v4()));
+    let mut wav = hound::WavWriter::create(
+        &path,
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: 8_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )?;
+    wav.write_sample(8_192_i16)?;
+    wav.finalize()?;
+
+    let source = AudioSource::from_path(&path);
+    let runtime = tokio::runtime::Runtime::new()?;
+    let mut eager = Audio::from_source(source.clone())?;
+    let mut async_eager = runtime.block_on(Audio::afrom_source(source.clone()))?;
+    let mut probed = Audio::probe_source(source.clone())?;
+    let mut async_probed = runtime.block_on(Audio::aprobe_source(source.clone()))?;
+    let mut with_id = Audio::with_id("probe-only", source)?;
+    std::fs::remove_file(path)?;
+
+    for audio in [&mut eager, &mut async_eager] {
+        assert_eq!(audio.as_waveform()?.samples, [0.25]);
+    }
+    assert_eq!(with_id.id, "probe-only");
+    for audio in [&mut probed, &mut async_probed, &mut with_id] {
+        assert_eq!(audio.info.sample_rate, 8_000);
+        assert_eq!(audio.info.frame_count, 1);
+        assert!(audio.as_waveform().is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn audio_stream_options_apply_id_chunk_size_and_output_format() -> anyhow::Result<()> {
+    // 225 ms of stereo PCM, matching the Python streaming regression.
+    let source = AudioSource::from_pcm_s16le(vec![0; 7_200], 8_000, 2);
+    let mut defaults = source.stream_with_options(StreamOptions::default())?;
+    assert!(!defaults.id.is_empty());
+    assert_eq!(
+        (defaults.info.sample_rate, defaults.info.channels),
+        (8_000, 2)
+    );
+    assert_eq!(defaults.next().expect("first chunk")?.frame_count(), 800);
+
+    let mut stream = source.stream_with_options(StreamOptions {
+        id: Some("aligned".into()),
+        chunk_size_ms: 80,
+        sample_rate: Some(16_000),
+        mono: Some(true),
+    })?;
+    assert_eq!((stream.info.sample_rate, stream.info.channels), (16_000, 1));
+    let mut boundaries = Vec::new();
+    for chunk in stream.by_ref() {
+        let chunk = chunk?;
+        boundaries.push((chunk.offset_ms, chunk.frame_count()));
+    }
+    assert_eq!(boundaries, [(0, 1_280), (80, 1_280), (160, 1_040)]);
+    let mut audio = stream.into_audio()?;
+    assert_eq!(audio.id, "aligned");
+    assert_eq!(audio.as_waveform()?.frame_count(), 3_600);
+    Ok(())
 }
 
 #[test]

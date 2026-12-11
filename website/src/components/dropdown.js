@@ -5,7 +5,7 @@ import { useRouter } from 'next/router'
 
 import classes from '../styles/dropdown.module.sass'
 
-export default function Dropdown({ defaultValue, className, onChange, children }) {
+export default function Dropdown({ defaultValue, className, onChange, children, label }) {
     const router = useRouter()
     const defaultOnChange = ({ target }) => {
         const isExternal = /((http(s?)):\/\/|mailto:)/gi.test(target.value)
@@ -17,6 +17,7 @@ export default function Dropdown({ defaultValue, className, onChange, children }
     }
     return (
         <select
+            aria-label={label}
             defaultValue={defaultValue}
             className={classNames(classes.root, className)}
             onChange={onChange || defaultOnChange}
@@ -29,6 +30,7 @@ export default function Dropdown({ defaultValue, className, onChange, children }
 Dropdown.propTypes = {
     defaultValue: PropTypes.string,
     className: PropTypes.string,
+    label: PropTypes.string,
     onChange: PropTypes.func,
     children: PropTypes.node.isRequired,
 }
