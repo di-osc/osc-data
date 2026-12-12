@@ -29,6 +29,9 @@ jobs:
         with:
           ref: ${{ inputs.source-sha || github.sha }}
           persist-credentials: false
+      - name: Test Pages release selection
+        if: ${{ !inputs.release }}
+        run: python3 -m unittest discover -s .github/scripts
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked --all-targets
       - run: cargo test --locked --no-default-features --lib

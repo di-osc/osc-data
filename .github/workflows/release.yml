@@ -407,9 +407,27 @@ jobs:
           fi
           cargo publish --locked
 
+  pages-target:
+    name: Check whether this tag can deploy Pages
+    needs: [checks, python-artifacts, rust-package]
+    runs-on: ubuntu-latest
+    outputs:
+      eligible: ${{ steps.latest.outputs.eligible }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Check the latest stable release tag
+        id: latest
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: python3 .github/scripts/pages_release.py "$TAG" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_OUTPUT"
+
   deploy-pages:
     name: Deploy GitHub Pages
-    needs: [checks, python-artifacts, rust-package]
+    needs: [checks, pages-target]
+    if: needs.pages-target.outputs.eligible == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -422,8 +440,20 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      # A newer tag may have appeared while this job waited for the Pages slot.
+      - name: Recheck the latest stable release tag
+        id: latest
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: python3 .github/scripts/pages_release.py "$TAG" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_OUTPUT"
       - uses: actions/configure-pages@v5
+        if: steps.latest.outputs.eligible == 'true'
       - uses: actions/deploy-pages@v4
+        if: steps.latest.outputs.eligible == 'true'
         id: deployment
         with:
           artifact_name: ${{ needs.checks.outputs.pages-artifact }}

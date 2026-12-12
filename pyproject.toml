@@ -6,7 +6,7 @@ readme = "README.md"
 authors = [
     { name = "wangmengdi", email = "790990241@qq.com" }
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.15"
 dependencies = [
     "kaldifst>=1.7.14",
     "pydantic>=2.11.7",
