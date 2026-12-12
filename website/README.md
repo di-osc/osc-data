@@ -34,3 +34,6 @@ npm run test:export
 该挂载路径。`SITE_URL` 只填站点 origin，项目路径由 `NEXT_PUBLIC_BASE_PATH` 提供。
 构建包含 `_next/`、Pagefind 索引、sitemap、manifest 和 `.nojekyll`。
 `test:export` 使用相同环境变量检查所有导出页面、内部链接、静态资源和真实搜索结果。
+
+发布流程只允许版本号最高的 `vX.Y.Z` 标签部署到这个地址。手动重试历史标签时，
+仍可补发 PyPI 和 crates.io 产物，但不会回退线上文档。

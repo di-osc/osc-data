@@ -6,7 +6,7 @@
 
 ## 安装
 
-Python 3.10 或更新版本：
+Python 3.10–3.14：
 
 ```bash
 pip install osc-data
